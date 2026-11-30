@@ -1,7 +1,11 @@
 """Shared fixtures: a hermetic AOI bundle (real geojson + a tiny flood raster) and a
 stub OpenAI client, so the graph/store can be tested without network or an API key.
 """
+import atexit
 import json
+import shutil
+import tempfile
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -22,6 +26,23 @@ import rasterio
 from rasterio.transform import from_bounds
 
 from app.config import get_settings
+from app.mcp import store
+
+# The suite never writes the developer's store: its default file is swapped here for one in a
+# temporary folder, before any test module is imported (some reach the store when they are).
+# A test that points the store elsewhere, by `store._db_path` or `cache_dir`, keeps its own.
+_SUITE_STORE = Path(tempfile.mkdtemp(prefix="grp-suite-store-")) / "grp.db"
+atexit.register(shutil.rmtree, _SUITE_STORE.parent, True)
+_default_path = store._db_path
+_DEVELOPERS = _default_path()
+
+
+def _suite_path() -> Path:
+    path = _default_path()
+    return _SUITE_STORE if path == _DEVELOPERS else path
+
+
+store._db_path = _suite_path
 
 
 @pytest.fixture
