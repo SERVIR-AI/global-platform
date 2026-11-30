@@ -40,7 +40,6 @@ import json
 import os
 import queue
 import re
-import sqlite3
 import threading
 import time
 from concurrent.futures import Future
@@ -185,64 +184,30 @@ def _fails_checks(kind: str, manifest) -> bool:
 
 # --------------------------------------------------------------------------- the store
 
-_COLUMNS = ("id", "owner_id", "kind", "lane", "digest", "state", "step", "created",
-            "started", "finished", "beat", "instance", "pid", "result")
-
-
-def _connect() -> sqlite3.Connection:
-    con = store._connect()
-    con.execute("CREATE TABLE IF NOT EXISTS contribution_jobs (id TEXT PRIMARY KEY, "
-                "owner_id TEXT NOT NULL, kind TEXT, lane TEXT NOT NULL, digest TEXT, "
-                "state TEXT NOT NULL, step TEXT, created REAL NOT NULL, started REAL, "
-                "finished REAL, beat REAL, instance TEXT, pid INTEGER, result TEXT)")
-    return con
-
-
-def _write(sql: str, args=(), tries: int = 1) -> None:
+def _retrying(write, tries: int) -> None:
     for n in range(tries):
         try:
-            con = _connect()
-            try:
-                with con:
-                    con.execute(sql, args)
-            finally:
-                con.close()
+            write()
             return
-        except sqlite3.OperationalError:
+        except store.StoreBusy:
             if n == tries - 1:
                 raise
             time.sleep(0.5)
 
 
-def _row(ident: str) -> dict | None:
-    """The job's row, or None — read only: a status call never creates the table."""
-    con = store._connect()
-    try:
-        r = con.execute(f"SELECT {', '.join(_COLUMNS)} FROM contribution_jobs WHERE id = ?",
-                        (ident,)).fetchone()
-    except sqlite3.OperationalError as exc:
-        if "no such table" in str(exc):
-            return None
-        raise
-    finally:
-        con.close()
-    return dict(zip(_COLUMNS, r)) if r else None
-
-
 def _set_step(ident: str, step: str) -> None:
     try:
-        _write("UPDATE contribution_jobs SET step = ?, beat = ? WHERE id = ?",
-               (str(step), time.time(), ident))
-    except sqlite3.Error:
+        store.set_job(ident, step=str(step), beat=time.time())
+    except store.StoreError:
         pass                                  # a progress report never stops the work
 
 
 def _finish(ident: str, result: dict) -> None:
     now = time.time()
     try:
-        _write("UPDATE contribution_jobs SET state = 'done', finished = ?, beat = ?, result = ? "
-               "WHERE id = ?", (now, now, json.dumps(result, default=str), ident), tries=5)
-    except sqlite3.Error:
+        _retrying(lambda: store.set_job(ident, state="done", finished=now, beat=now,
+                                        result=json.dumps(result, default=str)), tries=5)
+    except store.StoreError:
         pass                # the submission stands; its own record says what became of it
 
 
@@ -266,24 +231,15 @@ def _gone(row: dict) -> bool:
 
 def _interrupt(row: dict) -> dict:
     now = time.time()
-    _write("UPDATE contribution_jobs SET state = 'interrupted', finished = ? WHERE id = ? "
-           "AND state IN ('queued', 'running')", (now, row["id"]))
+    store.set_job(row["id"], only_unfinished=True, state="interrupted", finished=now)
     return {**row, "state": "interrupted", "finished": now}
 
 
 def recover() -> int:
     """Jobs a stopped process left unfinished, marked interrupted; finished jobs older
     than KEEP removed. Returns how many were interrupted."""
-    con = _connect()
-    try:
-        rows = [dict(zip(_COLUMNS, r)) for r in con.execute(
-            f"SELECT {', '.join(_COLUMNS)} FROM contribution_jobs "
-            "WHERE state IN ('queued', 'running')")]
-        with con:
-            con.execute("DELETE FROM contribution_jobs WHERE state NOT IN ('queued', 'running') "
-                        "AND COALESCE(finished, created) < ?", (time.time() - KEEP,))
-    finally:
-        con.close()
+    rows = store.unfinished_jobs()
+    store.forget_jobs(time.time() - KEEP)
     n = 0
     for row in rows:
         if _gone(row):
@@ -299,9 +255,8 @@ def _beat() -> None:
             busy = bool(_live)
         if busy:
             try:
-                _write("UPDATE contribution_jobs SET beat = ? WHERE instance = ? "
-                       "AND state IN ('queued', 'running')", (time.time(), INSTANCE))
-            except sqlite3.Error:
+                store.beat_jobs(INSTANCE, time.time())
+            except store.StoreError:
                 pass
 
 
@@ -323,14 +278,7 @@ def _step_words(step: str | None) -> str:
 
 
 def _position(row: dict) -> int:
-    con = _connect()
-    try:
-        ahead = con.execute("SELECT COUNT(*) FROM contribution_jobs WHERE lane = ? AND "
-                            "instance = ? AND state = 'queued' AND created < ?",
-                            (row["lane"], row["instance"], row["created"])).fetchone()[0]
-    finally:
-        con.close()
-    return int(ahead) + 1
+    return store.jobs_ahead(row["lane"], row["instance"], row["created"]) + 1
 
 
 def _status_wait() -> float:
@@ -368,9 +316,9 @@ def _reply(row: dict) -> dict:
 def _run(ident: str, kind: str, manifest, caller: identity.Caller, lane: _Lane | None = None):
     """The submission itself, in a lane worker, inside a copy of the caller's context."""
     try:
-        _write("UPDATE contribution_jobs SET state = 'running', started = ?, beat = ?, step = ? "
-               "WHERE id = ?", (time.time(), time.time(), FIRST_STEP, ident), tries=5)
-    except sqlite3.Error:
+        _retrying(lambda: store.set_job(ident, state="running", started=time.time(),
+                                        beat=time.time(), step=FIRST_STEP), tries=5)
+    except store.StoreError:
         pass
     prepare.PROGRESS.set(lambda step: _set_step(ident, step))
     held: list = []
@@ -415,7 +363,7 @@ def _wait(ident: str, fut: Future) -> dict:
     try:
         return fut.result(timeout=max(0.0, float(get_settings().grp_prep_wait_seconds)))
     except _Timeout:
-        row = _row(ident)
+        row = store.job(ident)
         return _reply(row) if row else {"status": "preparing", "contribution_id": ident}
 
 
@@ -429,29 +377,21 @@ def submit(kind: str, manifest, caller: identity.Caller | None = None) -> dict:
                             .encode()).hexdigest()
     try:
         recover()
-        con = _connect()
-        try:
-            same = con.execute("SELECT id FROM contribution_jobs WHERE owner_id = ? AND "
-                               "digest = ? AND state IN ('queued', 'running') AND instance = ? "
-                               "ORDER BY created DESC LIMIT 1",
-                               (caller.id, digest, INSTANCE)).fetchone()
-        finally:
-            con.close()
+        same = store.same_job(caller.id, digest, INSTANCE)
         with _lock:
-            fut = _live.get(same[0]) if same else None
+            fut = _live.get(same) if same else None
         if fut is not None:                    # the same submission, still working
-            return _wait(same[0], fut)
+            return _wait(same, fut)
         said, lane = _sorted(kind, manifest)
         if staging.refusal_to_contribute(caller) or (
                 lane == "prepare" and _fails_checks(kind, manifest)):
             return staging.submit(kind, manifest, caller)   # declined before any fetch
         ident = os.urandom(8).hex()
         now = time.time()
-        _write("INSERT INTO contribution_jobs (id, owner_id, kind, lane, digest, state, step, "
-               "created, beat, instance, pid) VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)",
-               (ident, caller.id, said, lane, digest, FIRST_STEP, now, now, INSTANCE,
-                os.getpid()))
-    except sqlite3.Error:
+        store.add_job({"id": ident, "owner_id": caller.id, "kind": said, "lane": lane,
+                       "digest": digest, "state": "queued", "step": FIRST_STEP, "created": now,
+                       "beat": now, "instance": INSTANCE, "pid": os.getpid()})
+    except store.StoreError:
         # the store is unreachable: submit in this call, exactly as before jobs existed
         return staging.submit(kind, manifest, caller)
     _start_beating()
@@ -474,18 +414,11 @@ WORKING_SHOWN = 20
 
 def working(caller: identity.Caller | None = None) -> list[dict]:
     """The caller's submissions still preparing in the background, or interrupted before
-    they finished, newest first, a line each — read only: no jobs table, no jobs."""
+    they finished, newest first, a line each — read only."""
     caller = caller or identity.current()
     try:
-        con = store._connect()
-        try:
-            rows = [dict(zip(_COLUMNS, r)) for r in con.execute(
-                f"SELECT {', '.join(_COLUMNS)} FROM contribution_jobs WHERE owner_id = ? AND "
-                "state IN ('queued', 'running', 'interrupted') ORDER BY created DESC LIMIT ?",
-                (caller.id, WORKING_SHOWN))]
-        finally:
-            con.close()
-    except sqlite3.Error:                     # "no such table": nothing was ever prepared
+        rows = store.owners_jobs(caller.id, WORKING_SHOWN)
+    except store.StoreError:                  # the store did not answer: nothing to show
         return []
     out = []
     for row in rows:
@@ -506,8 +439,8 @@ def lookup(ident: str | None, caller: identity.Caller | None = None) -> dict | N
         return None
     caller = caller or identity.current()
     try:
-        row = _row(str(ident))
-    except sqlite3.Error:
+        row = store.job(str(ident))
+    except store.StoreError:
         return None
     if row is None or caller.id != row["owner_id"]:
         return None
@@ -518,7 +451,7 @@ def lookup(ident: str | None, caller: identity.Caller | None = None) -> dict | N
             fut.result(timeout=_status_wait())
         except BaseException:                 # still working, or failed: the row says which
             pass
-        row = _row(str(ident)) or row
+        row = store.job(str(ident)) or row
     if row["state"] in UNFINISHED and _gone(row):
         row = _interrupt(row)
     return _reply(row)

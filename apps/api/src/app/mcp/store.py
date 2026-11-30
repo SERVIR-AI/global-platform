@@ -6,8 +6,8 @@ This is the state that makes rule 3 (replayable) real. It is NOT the rule-7
 retention institution: immutability (append-only) and an open self-hostable
 resolver are separate disciplines layered on top later.
 
-Ids are 16 hex, validated on load. A fresh connection per call (WAL mode) keeps
-concurrent HTTP requests safe.
+Ids are 16 hex, validated on load. Every statement is written here once; the database
+behind it is an adapter (db.py), so callers never talk to the database themselves.
 """
 
 from __future__ import annotations
@@ -16,12 +16,13 @@ import hashlib
 import json
 import os
 import re
-import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
 from ..config import get_settings
 from ..geo.namekey import name_key
+from . import db
+from .db import StoreBusy, StoreError  # noqa: F401  (callers catch store.StoreBusy)
 
 _ID = re.compile(r"[0-9a-f]{16}")
 _TABLES = ("packs", "reports", "receipts")
@@ -33,30 +34,42 @@ def _db_path() -> Path:
     return d / "grp.db"
 
 
-def _connect() -> sqlite3.Connection:
-    con = sqlite3.connect(_db_path(), timeout=5.0)
-    con.execute("PRAGMA journal_mode=WAL")
-    for t in _TABLES:
-        con.execute(f"CREATE TABLE IF NOT EXISTS {t} "
-                    "(id TEXT PRIMARY KEY, created_at TEXT NOT NULL, body TEXT NOT NULL)")
+_SHAPES = {
+    **{t: "(id TEXT PRIMARY KEY, created_at TEXT NOT NULL, body TEXT NOT NULL)" for t in _TABLES},
     # Contributions are the one MUTABLE row type (pending -> approved/rejected/
     # withdrawn), so they get their own shape with the columns a review queue
     # filters on; the full record still rides `body` like everything else.
-    con.execute("CREATE TABLE IF NOT EXISTS contributions "
-                "(id TEXT PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, "
-                "status TEXT NOT NULL, kind TEXT NOT NULL, contributor_id TEXT NOT NULL, "
-                "body TEXT NOT NULL)")
+    "contributions": "(id TEXT PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, "
+                     "status TEXT NOT NULL, kind TEXT NOT NULL, contributor_id TEXT NOT NULL, "
+                     "body TEXT NOT NULL)",
     # Who an account id is (contrib/people.py): kept for people who contribute, shown to reviewers.
-    con.execute("CREATE TABLE IF NOT EXISTS people "
-                "(user_id TEXT PRIMARY KEY, email TEXT, name TEXT, source TEXT NOT NULL, "
-                "updated_at TEXT NOT NULL)")
-    return con
+    "people": "(user_id TEXT PRIMARY KEY, email TEXT, name TEXT, source TEXT NOT NULL, "
+              "updated_at TEXT NOT NULL)",
+    # Submissions prepared in the background (contrib/jobs.py); times are epoch seconds.
+    "contribution_jobs": "(id TEXT PRIMARY KEY, "
+                         "owner_id TEXT NOT NULL, kind TEXT, lane TEXT NOT NULL, digest TEXT, "
+                         "state TEXT NOT NULL, step TEXT, created REAL NOT NULL, started REAL, "
+                         "finished REAL, beat REAL, instance TEXT, pid INTEGER, result TEXT)",
+    # The hourly cap's slots, one per submission in flight (contrib/staging.py `_caps`).
+    "contribution_slots": "(id TEXT PRIMARY KEY, contributor_id TEXT NOT NULL, at TEXT NOT NULL)",
+}
+SCHEMA = tuple(f"CREATE TABLE IF NOT EXISTS {t} {cols}" for t, cols in _SHAPES.items())
+_SQLITE = db.Sqlite(lambda: _db_path(), SCHEMA)
+
+
+def _db() -> db.Adapter:
+    return _SQLITE
 
 
 def init() -> None:
     """Create the file + schema before serving, so a replicator has a WAL to
     follow from boot rather than from the first receipt."""
-    _connect().close()
+    _db().ensure_schema()
+
+
+def counts() -> dict[str, int]:
+    """Rows in each table."""
+    return {t: int(_db().run(f"SELECT COUNT(*) FROM {t}")[0][0]) for t in _SHAPES}
 
 
 def _save(table: str, obj: dict, id_field: str) -> str:
@@ -64,13 +77,8 @@ def _save(table: str, obj: dict, id_field: str) -> str:
     body = json.dumps(obj, sort_keys=True, default=str)
     ident = hashlib.sha256(body.encode() + os.urandom(8)).hexdigest()[:16]
     stored = json.dumps({**obj, id_field: ident}, default=str)
-    con = _connect()
-    try:
-        with con:
-            con.execute(f"INSERT INTO {table}(id, created_at, body) VALUES (?, ?, ?)",
-                        (ident, datetime.now(timezone.utc).isoformat(), stored))
-    finally:
-        con.close()
+    _db().run(f"INSERT INTO {table}(id, created_at, body) VALUES (?, ?, ?)",
+              (ident, datetime.now(timezone.utc).isoformat(), stored))
     return ident
 
 
@@ -78,14 +86,10 @@ def _load(table: str, ident: str) -> dict | None:
     assert table in _TABLES
     if not ident or not _ID.fullmatch(ident):
         return None
-    con = _connect()
-    try:
-        row = con.execute(f"SELECT body FROM {table} WHERE id = ?", (ident,)).fetchone()
-    finally:
-        con.close()
-    if not row:
+    rows = _db().run(f"SELECT body FROM {table} WHERE id = ?", (ident,))
+    if not rows:
         return None
-    body = json.loads(row[0])
+    body = json.loads(rows[0][0])
     # A PREVIEW object (a pack citing a staged contribution, and the reports and
     # receipts minted from it) resolves only for its contributor and reviewers.
     # To anyone else it does not exist — the same answer as an unknown id, so a
@@ -136,12 +140,7 @@ def latest_receipt_id(pack: str | None = None) -> str | None:
     (so a builder resolves a genuine receipt instead of faking a payload). With
     `pack`, only a receipt minted on that pack: a land-cover receipt is no worked
     example of a food-security answer."""
-    con = _connect()
-    try:
-        rows = con.execute(
-            "SELECT id, body FROM receipts ORDER BY created_at DESC LIMIT 200").fetchall()
-    finally:
-        con.close()
+    rows = _db().run("SELECT id, body FROM receipts ORDER BY created_at DESC LIMIT 200")
     for ident, body in rows:                    # never advertise someone's preview
         rec = json.loads(body)
         if rec.get("staged_by"):
@@ -164,12 +163,7 @@ def list_receipts(place: str | None = None, pack: str | None = None, limit: int 
     `pack` narrows to one domain pack. Previews (a pack citing a staged contribution)
     are never listed, the same rule as a direct load."""
     want = name_key(place, split_apostrophes=True) if place else None
-    con = _connect()
-    try:
-        rows = con.execute(
-            "SELECT id, created_at, body FROM receipts ORDER BY created_at DESC LIMIT 500").fetchall()
-    finally:
-        con.close()
+    rows = _db().run("SELECT id, created_at, body FROM receipts ORDER BY created_at DESC LIMIT 500")
     out = []
     for ident, created, body in rows:
         rec = json.loads(body)
@@ -210,16 +204,10 @@ def save_contribution(obj: dict) -> str:
     ident = hashlib.sha256(body.encode() + os.urandom(8)).hexdigest()[:16]
     now = _now()
     stored = {**obj, "contribution_id": ident, "created_at": now, "updated_at": now}
-    con = _connect()
-    try:
-        with con:
-            con.execute(
-                "INSERT INTO contributions(id, created_at, updated_at, status, kind, "
-                "contributor_id, body) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (ident, now, now, obj["status"], obj["kind"], obj["contributor_id"],
-                 json.dumps(stored, default=str)))
-    finally:
-        con.close()
+    _db().run("INSERT INTO contributions(id, created_at, updated_at, status, kind, "
+              "contributor_id, body) VALUES (?, ?, ?, ?, ?, ?, ?)",
+              (ident, now, now, obj["status"], obj["kind"], obj["contributor_id"],
+               json.dumps(stored, default=str)))
     return ident
 
 
@@ -229,28 +217,18 @@ def update_contribution(ident: str, changes: dict) -> dict | None:
     if cur is None:
         return None
     merged = {**cur, **changes, "updated_at": _now()}
-    con = _connect()
-    try:
-        with con:
-            con.execute(
-                "UPDATE contributions SET updated_at = ?, status = ?, kind = ?, "
-                "contributor_id = ?, body = ? WHERE id = ?",
-                (merged["updated_at"], merged["status"], merged["kind"],
-                 merged["contributor_id"], json.dumps(merged, default=str), ident))
-    finally:
-        con.close()
+    _db().run("UPDATE contributions SET updated_at = ?, status = ?, kind = ?, "
+              "contributor_id = ?, body = ? WHERE id = ?",
+              (merged["updated_at"], merged["status"], merged["kind"],
+               merged["contributor_id"], json.dumps(merged, default=str), ident))
     return merged
 
 
 def load_contribution(ident: str) -> dict | None:
     if not ident or not _ID.fullmatch(ident):
         return None
-    con = _connect()
-    try:
-        row = con.execute("SELECT body FROM contributions WHERE id = ?", (ident,)).fetchone()
-    finally:
-        con.close()
-    return json.loads(row[0]) if row else None
+    rows = _db().run("SELECT body FROM contributions WHERE id = ?", (ident,))
+    return json.loads(rows[0][0]) if rows else None
 
 
 def save_person(user_id: str, email: str | None, name: str | None, source: str) -> None:
@@ -261,35 +239,20 @@ def save_person(user_id: str, email: str | None, name: str | None, source: str) 
     name_sql = (f"CASE WHEN {keeps} THEN people.name ELSE excluded.name END" if source == "token"
                 else "COALESCE(excluded.name, people.name)")
     source_sql = f"CASE WHEN {keeps} THEN people.source ELSE excluded.source END"
-    con = _connect()
-    try:
-        with con:
-            con.execute(
-                "INSERT INTO people(user_id, email, name, source, updated_at) VALUES (?, ?, ?, ?, ?) "
-                "ON CONFLICT(user_id) DO UPDATE SET email = COALESCE(excluded.email, people.email), "
-                f"name = {name_sql}, source = {source_sql}, updated_at = excluded.updated_at",
-                (user_id, email, name, source, _now()))
-    finally:
-        con.close()
+    _db().run("INSERT INTO people(user_id, email, name, source, updated_at) VALUES (?, ?, ?, ?, ?) "
+              "ON CONFLICT(user_id) DO UPDATE SET email = COALESCE(excluded.email, people.email), "
+              f"name = {name_sql}, source = {source_sql}, updated_at = excluded.updated_at",
+              (user_id, email, name, source, _now()))
 
 
 def forget_person(user_id: str) -> bool:
-    con = _connect()
-    try:
-        with con:
-            return con.execute("DELETE FROM people WHERE user_id = ?", (user_id,)).rowcount > 0
-    finally:
-        con.close()
+    return _db().count("DELETE FROM people WHERE user_id = ?", (user_id,)) > 0
 
 
 def contributor_counts() -> dict[str, int]:
     """{contributor id: how many contributions} over every record, most first."""
-    con = _connect()
-    try:
-        rows = con.execute("SELECT contributor_id, COUNT(*) FROM contributions GROUP BY contributor_id "
-                           "ORDER BY COUNT(*) DESC, contributor_id").fetchall()
-    finally:
-        con.close()
+    rows = _db().run("SELECT contributor_id, COUNT(*) FROM contributions GROUP BY contributor_id "
+                     "ORDER BY COUNT(*) DESC, contributor_id")
     return dict(rows)
 
 
@@ -298,12 +261,8 @@ def load_people(user_ids) -> dict[str, dict]:
     ids = [u for u in dict.fromkeys(user_ids) if u]
     if not ids:
         return {}
-    con = _connect()
-    try:
-        rows = con.execute(f"SELECT user_id, email, name FROM people WHERE user_id IN "
-                           f"({', '.join('?' * len(ids))})", ids).fetchall()
-    finally:
-        con.close()
+    rows = _db().run(f"SELECT user_id, email, name FROM people WHERE user_id IN "
+                     f"({', '.join('?' * len(ids))})", ids)
     return {u: {"email": e, "name": n} for u, e, n in rows}
 
 
@@ -322,9 +281,110 @@ def list_contributions(status: str | None = None, contributor_id: str | None = N
     if where:
         sql += " WHERE " + " AND ".join(where)
     sql += " ORDER BY created_at DESC"
-    con = _connect()
+    return [json.loads(r[0]) for r in _db().run(sql, args)]
+
+
+# --- submission jobs (contrib/jobs.py) ------------------------------------------
+
+JOB_COLUMNS = ("id", "owner_id", "kind", "lane", "digest", "state", "step", "created",
+               "started", "finished", "beat", "instance", "pid", "result")
+_JOBS = f"SELECT {', '.join(JOB_COLUMNS)} FROM contribution_jobs"
+
+
+def _job_rows(rows) -> list[dict]:
+    return [dict(zip(JOB_COLUMNS, r)) for r in rows]
+
+
+def add_job(row: dict) -> None:
+    cols = [c for c in JOB_COLUMNS if c in row]
+    assert len(cols) == len(row), row
+    _db().run(f"INSERT INTO contribution_jobs ({', '.join(cols)}) "
+              f"VALUES ({', '.join('?' * len(cols))})", [row[c] for c in cols])
+
+
+def job(ident: str) -> dict | None:
+    rows = _job_rows(_db().run(f"{_JOBS} WHERE id = ?", (ident,)))
+    return rows[0] if rows else None
+
+
+def set_job(ident: str, *, only_unfinished: bool = False, **cols) -> None:
+    """Set columns of job `ident`; with `only_unfinished`, only while it is queued or running."""
+    assert cols and set(cols) <= set(JOB_COLUMNS), cols
+    _db().run(f"UPDATE contribution_jobs SET {', '.join(f'{c} = ?' for c in cols)} WHERE id = ?"
+              + (" AND state IN ('queued', 'running')" if only_unfinished else ""),
+              [*cols.values(), ident])
+
+
+def unfinished_jobs() -> list[dict]:
+    return _job_rows(_db().run(f"{_JOBS} WHERE state IN ('queued', 'running')"))
+
+
+def forget_jobs(finished_before: float) -> None:
+    """Remove the finished jobs that ended (or were created, if they never ran) before then."""
+    _db().run("DELETE FROM contribution_jobs WHERE state NOT IN ('queued', 'running') "
+              "AND COALESCE(finished, created) < ?", (finished_before,))
+
+
+def beat_jobs(instance: str, now: float) -> None:
+    _db().run("UPDATE contribution_jobs SET beat = ? WHERE instance = ? "
+              "AND state IN ('queued', 'running')", (now, instance))
+
+
+def jobs_ahead(lane: str, instance: str, created: float) -> int:
+    """How many jobs `instance` queued in `lane` before `created`."""
+    return int(_db().run("SELECT COUNT(*) FROM contribution_jobs WHERE lane = ? AND "
+                         "instance = ? AND state = 'queued' AND created < ?",
+                         (lane, instance, created))[0][0])
+
+
+def same_job(owner_id: str, digest: str, instance: str) -> str | None:
+    """The newest unfinished job `owner_id` queued on `instance` with this `digest`."""
+    rows = _db().run("SELECT id FROM contribution_jobs WHERE owner_id = ? AND "
+                     "digest = ? AND state IN ('queued', 'running') AND instance = ? "
+                     "ORDER BY created DESC LIMIT 1", (owner_id, digest, instance))
+    return rows[0][0] if rows else None
+
+
+def owners_jobs(owner_id: str, limit: int) -> list[dict]:
+    """The owner's jobs still preparing, or interrupted before they finished, newest first."""
+    return _job_rows(_db().run(f"{_JOBS} WHERE owner_id = ? AND "
+                               "state IN ('queued', 'running', 'interrupted') "
+                               "ORDER BY created DESC LIMIT ?", (owner_id, limit)))
+
+
+# --- the hourly cap's slots (contrib/staging.py `_caps`) ----------------------------
+
+class _Refused(Exception):
+    def __init__(self, problems: list[str]):
+        self.problems = problems
+
+
+def take_slot(contributor_id: str, since: str, at: str, refuse) -> tuple[list[str], str | None]:
+    """Check the caps and take a slot in one locked transaction: (problems, slot id). Slots
+    older than `since` go first; `refuse(held, pending, recent)` is given the contributor's
+    slot times, pending count and record times since `since`, and returns the problems that
+    decline the submission, in which case nothing is written."""
     try:
-        rows = con.execute(sql, args).fetchall()
-    finally:
-        con.close()
-    return [json.loads(r[0]) for r in rows]
+        with _db().transaction(f"slots:{contributor_id}") as tx:
+            tx.run("DELETE FROM contribution_slots WHERE at < ?", (since,))
+            held = [r[0] for r in tx.run(
+                "SELECT at FROM contribution_slots WHERE contributor_id = ?", (contributor_id,))]
+            pending = tx.run("SELECT COUNT(*) FROM contributions WHERE status = 'pending' "
+                             "AND contributor_id = ?", (contributor_id,))[0][0]
+            recent = [r[0] for r in tx.run(
+                "SELECT created_at FROM contributions WHERE contributor_id = ? AND created_at >= ?",
+                (contributor_id, since))]
+            problems = refuse(held, pending, recent)
+            if problems:
+                raise _Refused(problems)
+            slot = os.urandom(8).hex()
+            tx.run("INSERT INTO contribution_slots(id, contributor_id, at) VALUES (?, ?, ?)",
+                   (slot, contributor_id, at))
+    except _Refused as no:
+        return no.problems, None
+    return [], slot
+
+
+def release_slot(slot: str | None) -> None:
+    if slot:
+        _db().run("DELETE FROM contribution_slots WHERE id = ?", (slot,))

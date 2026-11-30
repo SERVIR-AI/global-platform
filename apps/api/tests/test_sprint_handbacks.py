@@ -11,6 +11,7 @@ Everything is synthetic and local; no test touches the network."""
 import asyncio
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
@@ -112,12 +113,10 @@ def test_the_listing_is_one_line_each_under_8k_and_pages_to_every_contribution(e
     newest = [r["contribution_id"] for r in store.list_contributions(contributor_id=OWNER.id)]
     assert sorted(newest) == sorted(ids)
     # a background job still preparing is listed too, and another person's is not
-    jobs._connect().close()
     for ident, owner in (("ab" * 8, OWNER.id), ("cd" * 8, OTHER.id)):
-        jobs._write("INSERT INTO contribution_jobs (id, owner_id, kind, lane, state, step, "
-                    "created, beat, instance, pid) VALUES (?, ?, 'raster', 'prepare', 'running', "
-                    "'mosaic', strftime('%s','now'), strftime('%s','now'), ?, ?)",
-                    (ident, owner, jobs.INSTANCE, 0))
+        store.add_job({"id": ident, "owner_id": owner, "kind": "raster", "lane": "prepare",
+                       "state": "running", "step": "mosaic", "created": time.time(),
+                       "beat": time.time(), "instance": jobs.INSTANCE, "pid": 0})
     text, out = _call("contribute_status", {}, OWNER)
     assert len(text) < 8000, len(text)
     assert out["total"] == 60 and out["more"] > 0
@@ -155,16 +154,14 @@ def test_the_listing_is_one_line_each_under_8k_and_pages_to_every_contribution(e
     assert audit["status"] == "ok" and "serving" in audit
 
 
-def test_a_listing_with_nothing_submitted_creates_no_jobs_table(env):
+def test_a_listing_with_nothing_submitted_makes_no_job(env, monkeypatch):
+    def no_job_write(*args, **kwargs):
+        raise AssertionError("a listing wrote a job or a slot")
+    for name in ("add_job", "set_job", "forget_jobs", "beat_jobs", "take_slot", "release_slot"):
+        monkeypatch.setattr(store, name, no_job_write)
     out = staging.status(None, OWNER)
     assert out["contributions"] == [] and "preparing" not in out and "more" not in out
-    import sqlite3
-    con = sqlite3.connect(env / "store.sqlite")
-    try:
-        assert not con.execute("SELECT name FROM sqlite_master WHERE name = "
-                               "'contribution_jobs'").fetchall()
-    finally:
-        con.close()
+    assert store.counts()["contribution_jobs"] == 0
 
 
 # --------------------------------------------------------------------------- 3. declines
