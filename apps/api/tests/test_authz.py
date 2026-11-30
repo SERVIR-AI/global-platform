@@ -371,12 +371,7 @@ def test_contributing_asks_for_the_contributor_role(env, file_host, log):
     url = _serve_tif(file_host, "toyheat.tif")
     queued = _as(OWNER, lambda: jobs.submit("raster", _manifest(url), OWNER))
     assert queued["status"] == "declined" and "contributor role" in queued["problems"][0]
-    con = jobs._connect()
-    try:
-        assert con.execute("SELECT count(*) FROM contribution_jobs WHERE owner_id = ?",
-                           (OWNER.id,)).fetchone()[0] == 0               # and nothing was queued
-    finally:
-        con.close()
+    assert store.counts()["contribution_jobs"] == 0                      # and nothing was queued
 
     authz.write([("user:user_owner", "contributor", authz.PLATFORM)])        # by name
     named = _submit(file_host)

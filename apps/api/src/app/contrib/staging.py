@@ -2882,32 +2882,16 @@ def _caps(caller: identity.Caller) -> tuple[list[str], str | None]:
     the record — so concurrent submissions all passed the same check and one reply
     read "32 submissions in the last hour — the cap is 30". The slot is held while
     the submission is prepared and released once its record is written (the record
-    then counts in its place) or it is declined. BEGIN IMMEDIATE serialises the
-    check across threads and processes; a slot a crashed worker left behind ages out
-    with the hour. Under OAuth every signed-in participant is their own contributor
-    (identity.py: the token subject); with OAuth off everyone on the box is one."""
-    import sqlite3
+    then counts in its place) or it is declined. The store's locked transaction
+    serialises the check across threads and processes; a slot a crashed worker left
+    behind ages out with the hour. Under OAuth every signed-in participant is their own
+    contributor (identity.py: the token subject); with OAuth off everyone on the box is one."""
     from ..config import get_settings
     cap = max(0, int(get_settings().grp_contrib_hourly_cap or 0))
     now = datetime.now(timezone.utc)
     since = (now - timedelta(hours=1)).isoformat()
-    try:
-        con = store._connect()
-    except sqlite3.OperationalError:
-        return ["the contribution ledger is busy — submit again in a moment"], None
-    con.isolation_level = None          # explicit transaction below
-    try:
-        con.execute("CREATE TABLE IF NOT EXISTS contribution_slots "
-                    "(id TEXT PRIMARY KEY, contributor_id TEXT NOT NULL, at TEXT NOT NULL)")
-        con.execute("BEGIN IMMEDIATE")
-        con.execute("DELETE FROM contribution_slots WHERE at < ?", (since,))
-        held = [r[0] for r in con.execute(
-            "SELECT at FROM contribution_slots WHERE contributor_id = ?", (caller.id,))]
-        pending = con.execute("SELECT COUNT(*) FROM contributions WHERE status = 'pending' "
-                              "AND contributor_id = ?", (caller.id,)).fetchone()[0]
-        recent = [r[0] for r in con.execute(
-            "SELECT created_at FROM contributions WHERE contributor_id = ? AND created_at >= ?",
-            (caller.id, since))]
+
+    def refuse(held: list[str], pending: int, recent: list[str]) -> list[str]:
         problems = []
         if pending + len(held) >= PENDING_CAP:
             problems.append(f"you have {pending + len(held)} contributions awaiting review — the "
@@ -2921,29 +2905,12 @@ def _caps(caller: identity.Caller) -> tuple[list[str], str | None]:
                       "raises it" if caller.source in ("local-dev", "anonymous") else "")
             problems.append(f"{used} submissions in the last hour — the cap is {cap} per "
                             f"contributor; the next slot frees in about {mins} min{shared}")
-        if problems:
-            con.execute("ROLLBACK")
-            return problems, None
-        slot = os.urandom(8).hex()
-        con.execute("INSERT INTO contribution_slots(id, contributor_id, at) VALUES (?, ?, ?)",
-                    (slot, caller.id, now.isoformat()))
-        con.execute("COMMIT")
-        return [], slot
-    except sqlite3.OperationalError:     # the busy timeout ran out; closing rolls back
-        return ["the contribution ledger is busy — submit again in a moment"], None
-    finally:
-        con.close()
+        return problems
 
-
-def _release(slot: str | None) -> None:
-    if not slot:
-        return
-    con = store._connect()
     try:
-        with con:
-            con.execute("DELETE FROM contribution_slots WHERE id = ?", (slot,))
-    finally:
-        con.close()
+        return store.take_slot(caller.id, since, now.isoformat(), refuse)
+    except store.StoreBusy:              # the lock did not free in time; nothing was written
+        return ["the contribution ledger is busy — submit again in a moment"], None
 
 
 def _not_reviewer(caller: identity.Caller) -> dict:
@@ -3120,7 +3087,7 @@ def submit(kind: str, manifest, caller: identity.Caller | None = None) -> dict:
                **({"held_for_review": hold} if hold else {}), **auto.record()}
         ident = store.save_contribution(rec)
         people.keep(caller.id)                        # who contributes is shown to reviewers
-        _release(slot)                                # the record counts from here
+        store.release_slot(slot)                      # the record counts from here
         slot = None
         refused = _authz_submit(ident, caller, sharing)
         if refused:
@@ -3134,7 +3101,7 @@ def submit(kind: str, manifest, caller: identity.Caller | None = None) -> dict:
                     "problems": [f"staging failed: {type(exc).__name__}: {exc}"]}
     finally:
         identity.unbind(token)
-        _release(slot)
+        store.release_slot(slot)
     rec = store.update_contribution(ident, {"preview": preview})
     if get_settings().grp_auto_approve and hold:
         # Auto-approve lands what a machine can vouch for. A licence that forbids

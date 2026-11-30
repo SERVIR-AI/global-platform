@@ -427,11 +427,11 @@ def test_a_form_request_returns_the_kinds_required_fields(monkeypatch, log):
     the row the gate validates against, for every kind the gate knows; no job row, nothing
     stored; an unknown kind declines with the list."""
     from fastmcp import Client
-    from app.contrib import jobs
+    from app.mcp import store
 
     def no_row(*a, **k):
         raise AssertionError("a form request wrote a job row")
-    monkeypatch.setattr(jobs, "_write", no_row)
+    monkeypatch.setattr(store, "add_job", no_row)
 
     async def go(kind):
         async with Client(mcp) as c:

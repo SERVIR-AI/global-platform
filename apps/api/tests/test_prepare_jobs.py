@@ -101,7 +101,7 @@ def test_a_plain_manifest_prepared_by_itself_past_the_wait_lands_through_status(
     assert out["status"] == "preparing" and out["kind"] == "vector"
     jid = out["contribution_id"]
     assert re.fullmatch(r"[0-9a-f]{16}", jid) and store.load_contribution(jid) is None
-    assert jobs._row(jid)["lane"] == "prepare"                # the url's shape sorted it
+    assert store.job(jid)["lane"] == "prepare"                # the url's shape sorted it
     mid = _until_step(jid, "the clip step")
     assert re.fullmatch(r"the platform is still preparing this \(the clip step, \d+ s so far\); "
                         + _keep_checking(jid), mid["message"])

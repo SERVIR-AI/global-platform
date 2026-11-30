@@ -456,16 +456,17 @@ def test_a_slow_table_goes_the_same_way(env, monkeypatch):
 
 
 # --------------------------------------------------------------------------- 3. who sees a job
-def test_a_status_call_for_an_unknown_id_changes_nothing(env):
-    """The existing path: an unknown id is declined as before, and no table is made."""
+def test_a_status_call_for_an_unknown_id_changes_nothing(env, monkeypatch):
+    """The existing path: an unknown id is declined as before, and no job or slot is written."""
+    for name in ("add_job", "set_job", "forget_jobs", "beat_jobs", "take_slot", "release_slot"):
+        monkeypatch.setattr(store, name, _no_job_write)
     assert _status("0123456789abcdef") == {"status": "declined",
                                            "note": "unknown contribution '0123456789abcdef'"}
-    con = store._connect()
-    try:
-        names = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    finally:
-        con.close()
-    assert "contribution_jobs" not in names
+    assert store.counts()["contribution_jobs"] == 0
+
+
+def _no_job_write(*args, **kwargs):
+    raise AssertionError("a status call wrote a job or a slot")
 
 
 def test_only_the_submitter_sees_a_job(env, monkeypatch):
@@ -502,15 +503,14 @@ def test_a_restart_marks_an_unfinished_job_interrupted(env, monkeypatch):
     dead = subprocess.Popen([sys.executable, "-c", "pass"])
     dead.wait()
     now = time.time()
-    jobs._write("INSERT INTO contribution_jobs (id, owner_id, kind, lane, state, created, beat, "
-                "instance, pid) VALUES (?, ?, 'raster', 'prepare', 'running', ?, ?, ?, ?)",
-                ("ab" * 8, OWNER.id, now, now, "f" * 16, dead.pid))
+    store.add_job({"id": "ab" * 8, "owner_id": OWNER.id, "kind": "raster", "lane": "prepare",
+                   "state": "running", "created": now, "beat": now, "instance": "f" * 16,
+                   "pid": dead.pid})
     assert jobs.recover() == 1
     assert _status("ab" * 8)["status"] == "interrupted"
     # a job a live process is beating stays its own
-    jobs._write("INSERT INTO contribution_jobs (id, owner_id, kind, lane, state, created, beat, "
-                "instance, pid) VALUES (?, ?, 'raster', 'plain', 'running', ?, ?, ?, ?)",
-                ("cd" * 8, OWNER.id, now, now, "e" * 16, 1))
+    store.add_job({"id": "cd" * 8, "owner_id": OWNER.id, "kind": "raster", "lane": "plain",
+                   "state": "running", "created": now, "beat": now, "instance": "e" * 16, "pid": 1})
     assert jobs.recover() == 0 and _status("cd" * 8)["status"] == "preparing"
     monkeypatch.setattr(jobs, "_live", running)
     env["host"].open("cut.tif")
@@ -523,12 +523,10 @@ def test_finished_jobs_are_kept_a_day(env, monkeypatch):
     out = _call("contribute_submit", {"kind": "raster", "manifest": _vuln(url)})
     jid = out["contribution_id"]
     assert _until(jid)["status"] == "approved"
-    jobs._write("UPDATE contribution_jobs SET finished = ? WHERE id = ?",
-                (time.time() - jobs.KEEP + 60, jid))
+    store.set_job(jid, finished=time.time() - jobs.KEEP + 60)
     jobs.recover()
     assert _status(jid)["status"] == "approved"
-    jobs._write("UPDATE contribution_jobs SET finished = ? WHERE id = ?",
-                (time.time() - jobs.KEEP - 60, jid))
+    store.set_job(jid, finished=time.time() - jobs.KEEP - 60)
     jobs.recover()
     assert _status(jid) == {"status": "declined", "note": f"unknown contribution {jid!r}"}
 

@@ -58,10 +58,7 @@ fi
 litestream restore -if-replica-exists -if-db-not-exists -config /app/deploy/litestream.yml "$DB"
 
 python -c "from app.mcp import store; store.init()"
-echo "receipts restored: $(python -c "
-import sqlite3,os
-print(sqlite3.connect(os.environ['GRP_DB_PATH']).execute('select count(*) from receipts').fetchone()[0])
-")"
+echo "receipts restored: $(python -c "from app.mcp import store; print(store.counts()['receipts'])")"
 
 exec litestream replicate -config /app/deploy/litestream.yml \
   -exec "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080}"

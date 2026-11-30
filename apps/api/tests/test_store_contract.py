@@ -1,0 +1,152 @@
+"""What the store promises its callers, whatever database is behind it: each operation's result,
+its order and its precision, the merge rules, and the cap's one locked transaction."""
+import math
+import threading
+
+import pytest
+
+from app.mcp import db, store
+
+SINCE, AT = "2026-01-01T00:00:00+00:00", "2026-01-01T00:30:00+00:00"
+
+
+@pytest.fixture
+def fresh(tmp_path, monkeypatch):
+    monkeypatch.setattr(store, "_db_path", lambda: tmp_path / "grp.db")
+    store.init()
+
+
+def test_records_come_back_as_they_went_in(fresh):
+    big = "x" * 4_000_000
+    pid = store.save_pack({"pack": "risk", "value": float("nan"), "big": big, "é": "ü"})
+    got = store.load_pack(pid)
+    assert got["pack_id"] == pid and got["big"] == big and got["é"] == "ü"
+    assert math.isnan(got["value"])
+    rid = store.save_report({"pack_id": pid, "passed": True})
+    assert store.load_report(rid) == {"pack_id": pid, "passed": True, "report_id": rid}
+    assert store.load_pack("0" * 16) is None and store.load_pack("not an id") is None
+    assert store.counts() == {"packs": 1, "reports": 1, "receipts": 0, "contributions": 0,
+                              "people": 0, "contribution_jobs": 0, "contribution_slots": 0}
+
+
+def test_receipts_newest_first_by_pack_and_place(fresh):
+    a = store.save_receipt({"pack": "risk", "target": {"place": "São Paulo"}, "question": "a"})
+    b = store.save_receipt({"pack": "land_cover", "target": {"place": "Sao Paulo"}, "question": "b"})
+    assert store.load_receipt(a)["question"] == "a"
+    assert store.latest_receipt_id() == b and store.latest_receipt_id("risk") == a
+    assert [r["receipt_id"] for r in store.list_receipts(place="sao paulo")] == [b, a]
+    assert [r["receipt_id"] for r in store.list_receipts(pack="risk")] == [a]
+    assert [r["receipt_id"] for r in store.list_receipts(limit=1)] == [b]
+
+
+def test_contributions_filter_order_merge_and_count(fresh):
+    ids = [store.save_contribution({"status": "pending", "kind": k, "contributor_id": c})
+           for k, c in (("raster", "bob"), ("vector", "Zed"), ("raster", "bob"), ("table", "alice"))]
+    assert [r["contribution_id"] for r in store.list_contributions()] == ids[::-1]
+    assert [r["contribution_id"] for r in
+            store.list_contributions(kind="raster", contributor_id="bob")] == [ids[2], ids[0]]
+    since = store.load_contribution(ids[2])["created_at"]
+    assert [r["contribution_id"] for r in store.list_contributions(since=since)] == [ids[3], ids[2]]
+    merged = store.update_contribution(ids[0], {"status": "approved", "note": "ok"})
+    assert store.load_contribution(ids[0]) == merged and merged["status"] == "approved"
+    assert ids[0] not in [r["contribution_id"] for r in store.list_contributions(status="pending")]
+    assert store.update_contribution("0" * 16, {"status": "approved"}) is None
+    # most first, then by id compared byte for byte: "Zed" before "alice"
+    assert list(store.contributor_counts().items()) == [("bob", 2), ("Zed", 1), ("alice", 1)]
+
+
+def test_people_merge_rules(fresh):
+    store.save_person("u1", "a@x.org", None, "token")
+    store.save_person("u1", None, "Ana", "operator")
+    store.save_person("u1", None, None, "token")         # no name in the token: the operator's stays
+    assert store.load_people(["u1", "u2", "u1"]) == {"u1": {"email": "a@x.org", "name": "Ana"}}
+    store.save_person("u1", None, "Ana B", "token")      # a name in the token replaces it
+    assert store.load_people(["u1"])["u1"] == {"email": "a@x.org", "name": "Ana B"}
+    assert store.forget_person("u1") is True and store.forget_person("u1") is False
+    assert store.load_people([]) == {}
+
+
+def test_jobs_keep_their_times_exactly(fresh):
+    t = 1764090000.123456
+    for ident, created in (("a" * 16, t), ("b" * 16, t + 1)):
+        store.add_job({"id": ident, "owner_id": "o", "kind": "raster", "lane": "prepare",
+                       "digest": "d", "state": "queued", "step": "s", "created": created,
+                       "beat": created, "instance": "i", "pid": 7})
+    first = store.job("a" * 16)
+    assert first["created"] == t and first["pid"] == 7 and first["result"] is None
+    assert store.jobs_ahead("prepare", "i", t + 1) == 1 and store.jobs_ahead("prepare", "i", t) == 0
+    assert store.same_job("o", "d", "i") == "b" * 16 and store.same_job("o", "d", "j") is None
+    store.set_job("a" * 16, state="done", finished=t + 5, result='{"status": "approved"}')
+    store.set_job("a" * 16, only_unfinished=True, state="interrupted")
+    assert store.job("a" * 16)["state"] == "done"
+    assert [j["id"] for j in store.unfinished_jobs()] == ["b" * 16]
+    store.beat_jobs("i", t + 9)
+    assert store.job("b" * 16)["beat"] == t + 9 and store.job("a" * 16)["beat"] == t
+    store.add_job({"id": "c" * 16, "owner_id": "o", "lane": "plain", "state": "interrupted",
+                   "created": t + 2})
+    assert [j["id"] for j in store.owners_jobs("o", 20)] == ["c" * 16, "b" * 16]
+    store.forget_jobs(t + 6)
+    assert store.job("a" * 16) is None and store.counts()["contribution_jobs"] == 1
+
+
+def test_the_cap_sees_the_contributors_slots_and_records(fresh):
+    store.save_contribution({"status": "pending", "kind": "raster", "contributor_id": "c"})
+    seen = []
+    assert store.take_slot("c", SINCE, AT, lambda *got: seen.append(got) or [])[0] == []
+    store.take_slot("c", SINCE, AT, lambda *got: seen.append(got) or ["no"])
+    (held1, pending1, recent1), (held2, pending2, recent2) = seen
+    assert (held1, pending1, len(recent1)) == ([], 1, 1) and (held2, pending2) == ([AT], 1)
+    assert store.counts()["contribution_slots"] == 1               # the refused one wrote nothing
+    assert store.take_slot("c", "2026-01-01T00:31:00+00:00", AT, lambda h, p, r: [str(len(h))]) \
+        == (["0"], None)                                            # older slots go first
+
+
+def test_one_slot_each_across_threads(fresh):
+    full = lambda held, pending, recent: ["full"] if len(held) >= 3 else []    # noqa: E731
+    got = []
+    threads = [threading.Thread(target=lambda: got.append(store.take_slot("c", SINCE, AT, full)))
+               for _ in range(10)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    slots = [slot for _, slot in got if slot]
+    assert len(slots) == 3 and [p for p, slot in got if not slot] == [["full"]] * 7
+    store.release_slot(slots[0])
+    assert store.take_slot("c", SINCE, AT, full)[1] is not None
+
+
+def test_a_contributor_held_by_another_call_is_busy_not_a_driver_error(fresh, monkeypatch):
+    monkeypatch.setattr(db, "BUSY_S", 0.2)
+    entered, release = threading.Event(), threading.Event()
+
+    def slow(held, pending, recent):
+        entered.set()
+        release.wait(5)
+        return []
+    holder = threading.Thread(target=lambda: store.take_slot("c", SINCE, AT, slow))
+    holder.start()
+    assert entered.wait(5)
+    try:
+        with pytest.raises(store.StoreBusy):
+            store.take_slot("c", SINCE, AT, lambda *got: [])
+    finally:
+        release.set()
+        holder.join()
+
+
+def test_sqlite_runs_in_wal_mode(fresh, tmp_path):
+    """SQLite only: the four worker processes read while one writes, and the replicator follows the
+    WAL."""
+    import sqlite3
+    con = sqlite3.connect(tmp_path / "grp.db")
+    try:
+        assert con.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+    finally:
+        con.close()
+
+
+def test_a_sqlite_file_that_will_not_open_is_busy(tmp_path, monkeypatch):
+    monkeypatch.setattr(store, "_db_path", lambda: tmp_path)        # a folder, not a file
+    with pytest.raises(store.StoreBusy):
+        store.load_pack("0" * 16)

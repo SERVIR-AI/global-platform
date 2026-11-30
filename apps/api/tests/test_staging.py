@@ -2,6 +2,7 @@
 document is visible to its contributor and reviewers only; approval makes it
 public; rejection and withdrawal remove the preview and keep the archive."""
 import hashlib
+from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pytest
@@ -185,6 +186,21 @@ def test_pending_cap_is_enforced(env, monkeypatch, log):
     third = staging.submit("document", _manifest(url="https://example.org/3.txt"), OWNER)
     log("OUTPUT", third["problems"][0])
     assert third["status"] == "declined" and "awaiting review" in third["problems"][0]
+
+
+def test_a_slot_held_in_flight_counts_toward_both_caps(env, monkeypatch):
+    """A submission still being prepared holds a slot, and the next one is checked with that slot
+    counted: against the pending cap and against the hourly cap."""
+    now = datetime.now(timezone.utc)
+    assert store.take_slot(OWNER.id, (now - timedelta(hours=1)).isoformat(), now.isoformat(),
+                           lambda *got: [])[1]
+    monkeypatch.setattr(staging, "PENDING_CAP", 1)
+    problems, slot = staging._caps(OWNER)
+    assert slot is None and "you have 1 contributions awaiting review" in problems[0], problems
+    monkeypatch.setattr(staging, "PENDING_CAP", 20)
+    monkeypatch.setattr(get_settings(), "grp_contrib_hourly_cap", 1)
+    problems, slot = staging._caps(OWNER)
+    assert slot is None and problems[0].startswith("1 submissions in the last hour"), problems
 
 
 def test_coverage_and_capabilities_ignore_previews(env, log):
