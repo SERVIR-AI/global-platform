@@ -13,8 +13,8 @@ crossing: "clip(round(hazard * V / class_max), 1, class_max)"
 class_max: 5
 
 # Per-hazard {reclassed-vulnerability-layer: weight}; weights sum to 1.0. A starting
-# flood recipe over the reclassed layers verified in S1 — to be tuned against
-# risk_flood.tif in S5 (validation). Adjust freely; weights are config, not code (R7).
+# flood recipe over the reclassed layers verified in S1; the weights have not been checked
+# against the official layer, risk_flood.tif. Adjust freely; weights are config, not code (R7).
 # Hazard <-> precomputed-risk tif name map (R5: note landslide's plural/singular mismatch).
 # The resolver uses this to find the right hazard_*.tif and risk_*.tif for a logical hazard.
 hazards:
@@ -47,8 +47,9 @@ indicator_families:
 
 # Per-hazard {reclassed-vulnerability-layer: weight}, summing to 1.0. STARTING recipes over the
 # three readily-cached reclassed layers (population density, building density, distance-to-road),
-# with per-hazard emphasis. Expand with bldheight/tcc/gdp/landcover once those are pre-cached and
-# re-validated (S5). Weights are config, not code (R7) — tune against each risk_<hazard>.tif.
+# with per-hazard emphasis. Expand with bldheight/tcc/gdp/landcover once those are pre-cached.
+# The weights have not been checked against the official layers; weights are config, not code
+# (R7) — tune against each risk_<hazard>.tif.
 # Keys are the hazard STEM (note landslides, plural, to match the hazard tif name).
 weights:
   flood:      {vulnerability_pop_all_total: 0.40, vulnerability_reclass_blddensity: 0.35, vulnerability_reclass_road: 0.25}
