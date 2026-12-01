@@ -22,12 +22,10 @@ class StoreBusy(StoreError):
 
 class Tx(Protocol):
     def run(self, sql: str, args: Sequence = ()) -> list[tuple]: ...
-    def count(self, sql: str, args: Sequence = ()) -> int: ...
+    def rowcount(self, sql: str, args: Sequence = ()) -> int: ...
 
 
-class Adapter(Protocol):
-    def run(self, sql: str, args: Sequence = ()) -> list[tuple]: ...
-    def count(self, sql: str, args: Sequence = ()) -> int: ...
+class Adapter(Tx, Protocol):
     def transaction(self, lock: str) -> ContextManager[Tx]: ...
     def ensure_schema(self) -> None: ...
 
@@ -50,7 +48,7 @@ class _SqliteTx:
         with _sqlite_errors():
             return self._con.execute(sql, args).fetchall()
 
-    def count(self, sql: str, args: Sequence = ()) -> int:
+    def rowcount(self, sql: str, args: Sequence = ()) -> int:
         with _sqlite_errors():
             return self._con.execute(sql, args).rowcount
 
@@ -81,7 +79,7 @@ class Sqlite:
     def run(self, sql: str, args: Sequence = ()) -> list[tuple]:
         return self._call(lambda con: con.execute(sql, args).fetchall())
 
-    def count(self, sql: str, args: Sequence = ()) -> int:
+    def rowcount(self, sql: str, args: Sequence = ()) -> int:
         return self._call(lambda con: con.execute(sql, args).rowcount)
 
     @contextmanager

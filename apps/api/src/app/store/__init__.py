@@ -246,7 +246,7 @@ def save_person(user_id: str, email: str | None, name: str | None, source: str) 
 
 
 def forget_person(user_id: str) -> bool:
-    return _db().count("DELETE FROM people WHERE user_id = ?", (user_id,)) > 0
+    return _db().rowcount("DELETE FROM people WHERE user_id = ?", (user_id,)) > 0
 
 
 def contributor_counts() -> dict[str, int]:
