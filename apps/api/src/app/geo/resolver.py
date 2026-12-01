@@ -78,9 +78,8 @@ def options_for(hazard):
         opts.append(("risk-L2", f"{risk_key}_l2",
                      f"**Risk, recomputed from layers** — the same kind of {hz} risk, but rebuilt here from the "
                      f"underlying data so you can adjust how much weight hazard versus each vulnerability factor "
-                     f"carries. It takes a little longer to compute on the fly, and it has been checked to closely "
-                     f"match the official layer — almost every place lands in the same severity class, and none "
-                     f"differ by more than one."))
+                     f"carries. It takes a little longer to compute on the fly, and its weights have not been "
+                     f"checked against the official layer."))
     return opts
 
 
