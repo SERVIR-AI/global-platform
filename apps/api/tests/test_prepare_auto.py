@@ -38,7 +38,8 @@ from app.config import get_settings
 from app.contrib import fetch_policy, identity, prepare, staging
 from app.contrib.prepare import api_points, clip, from_folder
 from app.geo import ingest, schema, tiffs, vecio, vectors
-from app.mcp import assemble, registry, store
+from app.mcp import assemble, registry
+from app import store
 from app.packs.risk import synthesis as risk
 
 from test_prepare_api_points import API_HOSTS, OBIS_Q, QUERY, _Host as _ApiHost, _handler as _api_handler

@@ -427,7 +427,7 @@ def test_a_form_request_returns_the_kinds_required_fields(monkeypatch, log):
     the row the gate validates against, for every kind the gate knows; no job row, nothing
     stored; an unknown kind declines with the list."""
     from fastmcp import Client
-    from app.mcp import store
+    from app import store
 
     def no_row(*a, **k):
         raise AssertionError("a form request wrote a job row")
@@ -992,7 +992,7 @@ def test_a_mangrove_change_pack_fits_with_its_figures_kept(lc_env, monkeypatch, 
     """Past compaction the long citation texts share what room is left (a short one stays
     whole, each cut one marked, the whole list at citations_full) — and `stats`, the figures,
     stays: it spills only when that is what makes the reply fit."""
-    from app.mcp import store
+    from app import store
     body = _mangrove_change_pack()
     pid = store.save_pack(body)
     raw = _as_reply(pid, body)
@@ -1026,7 +1026,8 @@ def test_a_mangrove_change_pack_fits_with_its_figures_kept(lc_env, monkeypatch, 
 def test_compose_run_is_shaped_like_a_pack(lc_env, monkeypatch, log):  # noqa: F811
     """compose_run returns the pack's citations and the brief: at the tool boundary it fits,
     the brief leads the figures and is never spilled, the citations are one resource away."""
-    from app.mcp import compose, store
+    from app.mcp import compose
+    from app import store
     body = _mangrove_change_pack()
     pid = store.save_pack(body)
     brief = "## Extent\n\nMangrove covered 398.1 ha in 2020 [1].\n\n" * 20

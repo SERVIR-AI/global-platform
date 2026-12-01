@@ -15,7 +15,8 @@ from shapely.geometry import box, mapping, shape
 from app.config import get_settings
 from app.contrib import fetch_policy, identity, staging
 from app.geo import ingest, vectors
-from app.mcp import assemble, resolve, store
+from app.mcp import assemble, resolve
+from app import store
 
 OWNER = identity.Caller("user_owner", "gis@hub.test", False, "bound")
 

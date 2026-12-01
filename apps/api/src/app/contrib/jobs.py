@@ -45,7 +45,7 @@ import time
 from concurrent.futures import Future
 from concurrent.futures import TimeoutError as _Timeout
 
-from ..mcp import store
+from .. import store
 from . import fetch_policy, identity, prepare, staging
 
 PLAIN_WORKERS = 8

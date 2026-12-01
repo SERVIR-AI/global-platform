@@ -21,7 +21,8 @@ from shapely.geometry import box, mapping
 from app.config import get_settings
 from app.contrib import fetch_policy, identity, rasters, staging
 from app.geo import layer_values, stacks, tiffs
-from app.mcp import assemble, packs, store
+from app.mcp import assemble, packs
+from app import store
 
 from test_landcover_pack import lc_env  # noqa: F401  (fixture reuse)
 from test_layer_values import B, POLY, world  # noqa: F401  (fixture reuse)

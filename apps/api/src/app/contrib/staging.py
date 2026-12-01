@@ -23,7 +23,7 @@ import math
 import os
 from datetime import datetime, timedelta, timezone
 
-from ..mcp import store
+from .. import store
 from . import catalog_io, fetch_policy, identity, people, prepare, sources
 from . import methods as _methods
 

@@ -5,7 +5,8 @@ import threading
 
 import pytest
 
-from app.mcp import db, store
+from app.store import db
+from app import store
 
 SINCE, AT = "2026-01-01T00:00:00+00:00", "2026-01-01T00:30:00+00:00"
 

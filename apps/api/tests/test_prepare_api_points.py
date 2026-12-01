@@ -32,7 +32,8 @@ from app.config import get_settings
 from app.contrib import fetch_policy, identity, prepare, staging
 from app.contrib.prepare import api_points
 from app.geo import ingest, schema, vectors
-from app.mcp import assemble, registry, store
+from app.mcp import assemble, registry
+from app import store
 from app.packs.risk import synthesis as risk
 
 OWNER = identity.Caller("user_owner", "gis@hub.test", False, "bound")

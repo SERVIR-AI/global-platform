@@ -12,7 +12,7 @@ import logging
 import re
 import unicodedata
 
-from ..mcp import store
+from .. import store
 from . import identity
 
 log = logging.getLogger(__name__)

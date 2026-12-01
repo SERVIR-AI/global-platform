@@ -7,7 +7,8 @@ import pytest
 
 from app.gate import publish
 from app.geo import operations, vectors
-from app.mcp import assemble, store
+from app.mcp import assemble
+from app import store
 from app.packs.risk import synthesis as risk
 
 

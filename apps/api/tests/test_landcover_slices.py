@@ -50,7 +50,7 @@ def test_pack_carries_a_map_payload_and_change_raster(lc_env):
     p = assemble.assemble(pack="land-cover", place="Test District", year=2000, year_to=2022)
     assert p["status"] == "ok", p.get("note")
     assert "viz_recorded" in p
-    from app.mcp import store
+    from app import store
     body = store.load_pack(p["pack_id"])
     viz = body["viz"]
     assert viz["layer_kind"] == "categorical" and viz["layer_label"].startswith("Forest change 2000 -> 2022")

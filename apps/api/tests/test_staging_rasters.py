@@ -10,7 +10,7 @@ import yaml
 from app.config import get_settings
 from app.contrib import fetch_policy, identity, removal, staging
 from app.geo import schema, tiffs
-from app.mcp import store
+from app import store
 
 OWNER = identity.Caller("user_owner", "hydrologist@hub.test", False, "bound")
 OTHER = identity.Caller("user_other", "analyst@hub.test", False, "bound")

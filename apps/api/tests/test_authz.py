@@ -284,7 +284,8 @@ def test_an_approved_contribution_is_not_taken_down_over_mcp_but_the_operator_ca
     no action; the operator's command line still takes it down, and the store forgets it."""
     import asyncio
     from app.contrib import cli
-    from app.mcp import server, store
+    from app.mcp import server
+    from app import store
     cid = _submit(file_host, visibility="hub")["contribution_id"]
     assert _as(REVIEWER, lambda: staging.approve(cid, REVIEWER))["status"] == "approved"
     assert _sees(A1)
@@ -354,7 +355,7 @@ def test_contributing_asks_for_the_contributor_role(env, file_host, log):
     or queued, the form is still handed out, and the role works by name, through a hub and
     for an operator."""
     from app.contrib import jobs
-    from app.mcp import store
+    from app import store
     assert authz.BASELINE[0] in authz.tuples(authz.PLATFORM)
     up = _submit(file_host)
     assert up["status"] == "staged", up

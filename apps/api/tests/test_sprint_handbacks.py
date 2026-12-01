@@ -21,7 +21,8 @@ from app.config import get_settings
 from app.contrib import fetch_policy, identity, jobs, prepare, staging
 from app.contrib.prepare import _drive, clip, recode
 from app.geo import vecio
-from app.mcp import budget, store
+from app.mcp import budget
+from app import store
 
 OWNER = identity.Caller("user_owner", "gis@hub.test", False, "bound")
 OTHER = identity.Caller("user_other", "analyst@hub.test", False, "bound")

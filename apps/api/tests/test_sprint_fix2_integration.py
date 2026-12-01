@@ -24,7 +24,8 @@ from app.gate import publish, record
 from app.geo import align, combine, ingest, schema, stacks, tiffs, vectors
 from app.packs.land_cover import synthesis as lc
 from app.packs.food_security import synthesis as fs
-from app.mcp import assemble, packs, registry, store
+from app.mcp import assemble, packs, registry
+from app import store
 from app.rag import filters as rag_filters
 from app.packs.risk import synthesis as risk
 from app.ui import app_ui

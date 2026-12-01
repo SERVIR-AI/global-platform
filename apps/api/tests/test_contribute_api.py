@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.config import get_settings
 from app.main import app
-from app.mcp import store
+from app import store
 
 TABLE_YAML = """
 kind: table

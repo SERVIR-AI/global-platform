@@ -499,7 +499,7 @@ def pack_manifest(pack_id: str = "food-security") -> dict:
 
 
 def store_latest_receipt(pack: str | None = None):
-    from . import store  # local import keeps registry importable without the DB
+    from .. import store  # local import keeps registry importable without the DB
     try:
         return store.latest_receipt_id(pack)
     except Exception:

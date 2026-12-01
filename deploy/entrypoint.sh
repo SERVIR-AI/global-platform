@@ -41,13 +41,13 @@ if [ -z "${LITESTREAM_BUCKET:-}" ]; then
     exit 1
   fi
   echo "WARNING: replication disabled — receipts die with this container." >&2
-  python -c "from app.mcp import store; store.init()"
+  python -c "from app import store; store.init()"
   exec uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-8080}"
 fi
 
 # The app derives its own path from settings; asserting they agree stops
 # litestream from faithfully replicating a file nothing ever writes to.
-APP_DB=$(python -c "from app.mcp import store; print(store._db_path())")
+APP_DB=$(python -c "from app import store; print(store._db_path())")
 if [ "$APP_DB" != "$DB" ]; then
   echo "FATAL: app writes $APP_DB but replication is configured for $DB." >&2
   exit 1
@@ -57,8 +57,8 @@ fi
 # -if-db-not-exists:  never clobber a live DB with an older replica.
 litestream restore -if-replica-exists -if-db-not-exists -config /app/deploy/litestream.yml "$DB"
 
-python -c "from app.mcp import store; store.init()"
-echo "receipts restored: $(python -c "from app.mcp import store; print(store.counts()['receipts'])")"
+python -c "from app import store; store.init()"
+echo "receipts restored: $(python -c "from app import store; print(store.counts()['receipts'])")"
 
 exec litestream replicate -config /app/deploy/litestream.yml \
   -exec "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080}"

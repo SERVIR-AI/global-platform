@@ -13,7 +13,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Response
 
 from ...gate import record
-from ...mcp import store
+from ... import store
 
 router = APIRouter(prefix="/resolve")
 

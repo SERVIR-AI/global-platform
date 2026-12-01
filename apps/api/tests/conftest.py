@@ -26,7 +26,7 @@ import rasterio
 from rasterio.transform import from_bounds
 
 from app.config import get_settings
-from app.mcp import store
+from app import store
 
 # The suite never writes the developer's store: its default file is swapped here for one in a
 # temporary folder, before any test module is imported (some reach the store when they are).

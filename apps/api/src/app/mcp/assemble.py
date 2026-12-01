@@ -13,7 +13,8 @@ from datetime import datetime, timezone
 from .. import authz
 from ..llm import MissingAPIKey
 from ..rag.store import CorpusError
-from . import context, layers as layers_step, loop, methods_step, packs, store, vectors as vectors_step
+from . import context, layers as layers_step, loop, methods_step, packs, vectors as vectors_step
+from .. import store
 
 # Persisted with the pack for the embed and the replay, never returned to the model.
 NOT_RETURNED = ("viz", "layers_area", "vectors_area")
@@ -203,7 +204,7 @@ def assemble(country: str | None = None, crop: str | None = None,
     if any(c.get("staged_by") for c in citations):
         # A pack resting on a staged contribution is that contributor's PREVIEW:
         # it, and every report and receipt minted from it, stay visible only to
-        # them and to reviewers (store.py gates the loads; identity.py decides).
+        # them and to reviewers (app/store gates the loads; identity.py decides).
         from ..contrib import identity
         pack_body["staged_by"] = identity.current().id
         pack_body["staged_note"] = ("PREVIEW — this pack cites a staged contribution "

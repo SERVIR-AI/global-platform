@@ -1,4 +1,4 @@
-"""The database behind the store: the store (store.py) writes every statement and keeps every
+"""The database behind the store: the store (__init__.py) writes every statement and keeps every
 rule; an adapter opens connections, runs one statement or one transaction, creates the schema,
 and turns the driver's errors into the store's own, so callers never see the driver."""
 

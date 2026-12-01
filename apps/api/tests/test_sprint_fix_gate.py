@@ -25,7 +25,8 @@ from requests.structures import CaseInsensitiveDict
 from app.config import get_settings
 from app.contrib import fetch_policy, identity, staging, tables
 from app.feeds import feeds
-from app.mcp import registry, store
+from app.mcp import registry
+from app import store
 from app.rag import docloader
 from app.rag.embed import ProviderEmbedder
 

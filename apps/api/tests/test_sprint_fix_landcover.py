@@ -21,7 +21,8 @@ from app.contrib import fetch_policy, identity, staging
 from app.feeds import feeds
 from app.geo import ingest
 from app.packs.land_cover import synthesis as lc
-from app.mcp import assemble, packs, registry, store, vectors as vectors_step
+from app.mcp import assemble, packs, registry, vectors as vectors_step
+from app import store
 from app.packs.risk import synthesis as risk
 from app.rag import filters as rag_filters
 

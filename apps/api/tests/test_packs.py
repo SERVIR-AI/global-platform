@@ -11,7 +11,8 @@ import asyncio
 import pytest
 
 from app.gate import publish, record, verify
-from app.mcp import assemble, packs, store
+from app.mcp import assemble, packs
+from app import store
 
 
 @pytest.fixture

@@ -9,7 +9,8 @@ from __future__ import annotations
 import hashlib
 
 from ..packs.food_security import synthesis
-from ..mcp import loop, packs, store
+from ..mcp import loop, packs
+from .. import store
 from . import grounded
 
 

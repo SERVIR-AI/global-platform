@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.api.routes import receipts as routes
 from app.geo import ingest
-from app.mcp import store
+from app import store
 
 
 @pytest.fixture

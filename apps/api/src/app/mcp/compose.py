@@ -15,7 +15,8 @@ from ..packs.food_security import synthesis
 from ..gate import record
 from ..llm import MissingAPIKey
 from ..rag.store import CorpusError
-from . import assemble, context, loop, registry, store
+from . import assemble, context, loop, registry
+from .. import store
 
 
 def _run_foodsecurity_brief(question, override, override_country, override_crop,
