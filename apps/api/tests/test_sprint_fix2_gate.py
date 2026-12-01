@@ -23,7 +23,8 @@ from app.config import get_settings
 from app.contrib import fetch_policy, identity, sources, staging
 from app.feeds import climate_indices, feeds
 from app.geo import combine, tiffs, vectors
-from app.mcp import assemble, registry, store
+from app.mcp import assemble, registry
+from app import store
 from app.rag.embed import ProviderEmbedder
 from app.rag.store import Corpus
 

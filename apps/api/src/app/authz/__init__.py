@@ -539,7 +539,7 @@ def main(argv=None) -> int:
     elif a.cmd == "visible":
         print(json.dumps(sorted(list_objects(_as_user(a.user), "can_view", "dataset"))))
     elif a.cmd == "migrate":
-        from ..mcp import store
+        from .. import store
         n = 0
         for rec in store.list_contributions():
             if rec.get("status") != "approved":

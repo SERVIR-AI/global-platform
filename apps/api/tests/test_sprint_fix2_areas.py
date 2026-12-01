@@ -22,7 +22,8 @@ from shapely.geometry import Polygon, box, mapping, shape
 from app.config import get_settings
 from app.contrib import fetch_policy, identity, staging
 from app.geo import ingest, vectors
-from app.mcp import packs, store
+from app.mcp import packs
+from app import store
 
 OWNER = identity.Caller("user_owner", "gis@hub.test", False, "bound")
 # The re-test's plain Gulf of Nicoya box, as an anticlockwise ring.

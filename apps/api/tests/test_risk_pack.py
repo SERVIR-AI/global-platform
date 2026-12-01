@@ -53,7 +53,7 @@ def test_the_risk_pack_assembles_with_real_numbers(offline_aoi, log):
 
 
 def test_the_pack_carries_a_resolvable_viz(offline_aoi, log):
-    from app.mcp import store
+    from app import store
     p = assemble.assemble(place="Testville", hazard="flood")
     stored = store.load_pack(p["pack_id"])
     viz = stored["viz"]

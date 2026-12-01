@@ -8,7 +8,7 @@ import pytest
 from app import authz
 from app.config import get_settings
 from app.contrib import identity, people, staging
-from app.mcp import store
+from app import store
 
 REVIEWER = identity.Caller("user_rev", "user_rev", True, "bound")
 STRANGER = identity.Caller("user_v", "user_v", False, "bound")

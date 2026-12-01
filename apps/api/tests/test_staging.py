@@ -9,7 +9,8 @@ import pytest
 
 from app.config import get_settings
 from app.contrib import fetch_policy, identity, staging
-from app.mcp import fetch, registry, store
+from app.mcp import fetch, registry
+from app import store
 from app.rag.embed import ProviderEmbedder
 from app.rag.store import Corpus
 

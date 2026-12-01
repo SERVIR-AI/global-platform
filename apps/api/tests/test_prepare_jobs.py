@@ -25,7 +25,8 @@ import pytest
 from app.config import get_settings
 from app.contrib import jobs, prepare, staging
 from app.geo import vectors
-from app.mcp import assemble, store
+from app.mcp import assemble
+from app import store
 
 from test_contrib_jobs import _call, _coded, _drain, _json, _keep_checking, _plain, _status, _until, _vuln
 from test_prepare_auto import _fields, _layer, _no_leftovers, env  # noqa: F401  (fixture reuse)

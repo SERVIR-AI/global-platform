@@ -339,7 +339,7 @@ def vec_env(tmp_path, monkeypatch):
     """Vector contributions land at once (auto-approve), fetched from a fixed body."""
     import json
     from app.contrib import fetch_policy
-    from app.mcp import store
+    from app import store
     s = get_settings()
     for k, v in {"cache_dir": tmp_path / "cache", "tiffs_dir": tmp_path / "cache" / "tiffs",
                  "grp_mattermost_webhook": "", "grp_auto_approve": True, "grp_contrib_hourly_cap": 0,
@@ -379,7 +379,7 @@ def test_an_anonymous_caller_owns_nothing_and_takes_nothing_down(vec_env, monkey
     assert staging.status(cid, caller=b)["status"] == "declined"
     assert staging.status(caller=b)["contributions"] == []
     assert "anon_lines" in vectors.landed()
-    from app.mcp import store
+    from app import store
     assert store.load_contribution(cid)["status"] == "approved"
     monkeypatch.setattr(vec_env, "grp_reviewers", ["anonymous"])
     assert not identity.resolve().is_reviewer
@@ -407,7 +407,7 @@ def test_a_late_take_down_never_removes_the_layer_that_replaced_it(vec_env, log)
     """Two take-downs of one approved contribution race a resubmission of the freed name:
     the late one finds the NEW contributor's row, says so and removes nothing."""
     from app.geo import vectors
-    from app.mcp import store
+    from app import store
     alice = identity.Caller("user_alice", "alice@hub.test", False, "token")
     bob = identity.Caller("user_bob", "bob@hub.test", False, "token")
     first = _land_lines("shared_name", alice)

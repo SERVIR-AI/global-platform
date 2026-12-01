@@ -11,7 +11,8 @@ from app.feeds import feeds
 from app.packs.food_security import cropmonitor, synthesis as fs
 from app.gate import grounded, publish, record, verify
 from app.mcp import assemble, budget, compose, instructions, loop, packs
-from app.mcp import shape, store
+from app.mcp import shape
+from app import store
 from app.mcp.server import mcp
 from app.rag.embed import ProviderEmbedder
 from app.rag.store import Corpus

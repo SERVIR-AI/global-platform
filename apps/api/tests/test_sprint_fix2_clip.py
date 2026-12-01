@@ -30,7 +30,7 @@ from shapely.geometry import box as shp_box
 from app.config import get_settings
 from app.contrib import fetch_policy, identity, rasters, remote_clip, staging
 from app.geo import ingest
-from app.mcp import store
+from app import store
 
 OWNER = identity.Caller("user_owner", "hydrologist@hub.test", False, "bound")
 REVIEWER = identity.Caller("user_rev", "reviewer@hub.test", True, "bound")

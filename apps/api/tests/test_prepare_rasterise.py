@@ -40,7 +40,8 @@ from app.config import get_settings
 from app.contrib import identity, prepare, staging
 from app.contrib.prepare import _layer_reader as _features, rasterise, recode
 from app.geo import ingest, schema, tiffs, vectors
-from app.mcp import assemble, packs, registry, store
+from app.mcp import assemble, packs, registry
+from app import store
 from app.packs.risk import synthesis as risk
 
 OWNER = identity.Caller("user_owner", "gis@hub.test", False, "bound")

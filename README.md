@@ -140,7 +140,8 @@ apps/
 ├── api/                      FastAPI app (the uv workspace member)
 │   ├── src/app/
 │   │   ├── main.py           app factory: /mcp, /api and the web build on one origin
-│   │   ├── mcp/              MCP server and tools; assemble; budgets; SQLite store
+│   │   ├── mcp/              MCP server and tools; assemble; budgets
+│   │   ├── store/            packs, receipts, contributions and jobs; db.py is the SQLite adapter
 │   │   ├── gate/             the answer gate every pack goes through: the check (grounded.py), verify,
 │   │   │                     publish, record
 │   │   ├── feeds/            live feeds: the entry point and adapters, climate indices, the ENSO forecast

@@ -170,7 +170,7 @@ def test_sources_carry_a_platform_absolute_archived_link(monkeypatch, log):
     and a suite that reaches the network fails on someone else's timeout.
     """
     from app.gate import record
-    from app.mcp import store
+    from app import store
     monkeypatch.setenv("GRP_PUBLIC_BASE", "http://10.1.30.110:8080")
     pack_id = store.save_pack({
         "country": "Kenya", "crop": "maize", "citations": [

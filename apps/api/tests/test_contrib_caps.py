@@ -4,7 +4,7 @@ import pytest
 
 from app.config import get_settings
 from app.contrib import fetch_policy, staging
-from app.mcp import store
+from app import store
 
 
 @pytest.fixture

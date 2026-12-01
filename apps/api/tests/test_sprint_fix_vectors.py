@@ -21,7 +21,8 @@ from shapely.geometry import box, mapping, shape
 from app.config import get_settings
 from app.contrib import fetch_policy, identity, staging
 from app.geo import vecio, vectors
-from app.mcp import store, vectors as vectors_step
+from app.mcp import vectors as vectors_step
+from app import store
 
 OWNER = identity.Caller("user_owner", "gis@hub.test", False, "bound")
 A, E2 = 6378137.0, 0.00669437999014

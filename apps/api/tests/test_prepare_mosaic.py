@@ -33,7 +33,8 @@ from app.config import get_settings
 from app.contrib import identity, prepare, remote_clip, staging
 from app.contrib.prepare import mosaic
 from app.geo import ingest, schema, tiffs
-from app.mcp import assemble, packs, store
+from app.mcp import assemble, packs
+from app import store
 from app.packs.risk import synthesis as risk
 
 OWNER = identity.Caller("user_owner", "gis@hub.test", False, "bound")

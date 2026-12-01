@@ -7,7 +7,8 @@ domain's receipts would have carried the wrong output contract.
 
 import pytest
 
-from app.mcp import compose, registry, store
+from app.mcp import compose, registry
+from app import store
 from app.packs.risk import synthesis as risk_synthesis
 
 

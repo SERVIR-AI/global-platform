@@ -25,7 +25,8 @@ from fastmcp.server.middleware import Middleware
 from mcp.types import Icon
 
 from . import (assemble, auth, budget, compose, context, fetch, instructions, loop,
-               registry, resolve, shape, start, store, tooltext)
+               registry, resolve, shape, start, tooltext)
+from .. import store
 from ..config import get_settings
 from ..contrib import identity
 from ..feeds import feeds

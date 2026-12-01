@@ -2,7 +2,7 @@
 its own errors: the cap says the ledger is busy, a submission is made in the same call, a status
 lists no jobs, a lookup finds none, and progress reports never stop the work."""
 from app.contrib import identity, jobs, staging
-from app.mcp import store
+from app import store
 
 OWNER = identity.Caller("user_owner", "gis@hub.test", False, "bound")
 

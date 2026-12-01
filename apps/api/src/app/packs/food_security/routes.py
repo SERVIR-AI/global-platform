@@ -304,7 +304,7 @@ def _refuse_unless_visible(corpus: Corpus, doc_id: str, request: Request | None 
         if not may_read(found["metadata"], caller):
             raise HTTPException(status_code=404, detail="unknown doc_id")
         return
-    from ...mcp import store
+    from ... import store
     rec = next((r for r in store.list_contributions(kind="document")
                 if (r.get("preview") or {}).get("doc_id") == doc_id), None)
     if rec and rec.get("status") != "approved" \

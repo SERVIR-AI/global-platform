@@ -13,7 +13,8 @@ import pytest
 
 from app.feeds import feeds
 from app.gate import publish, record, verify
-from app.mcp import assemble, loop, store
+from app.mcp import assemble, loop
+from app import store
 
 
 @pytest.fixture(scope="module")

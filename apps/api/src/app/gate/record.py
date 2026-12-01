@@ -1,7 +1,7 @@
 """The record bone: mint a replayable receipt tying question + pack + verdict into
 one resolvable id, and resolve it back. Completes rule 3 (replayable). The receipt
 is claim-scoped (rule 6): it attests traceability to the pack, NOT the truth of the
-underlying sources. Thin over mcp.store.
+underlying sources. Thin over app.store.
 """
 
 from __future__ import annotations
@@ -9,7 +9,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from ..feeds import feeds
-from ..mcp import loop, store
+from ..mcp import loop
+from .. import store
 from ..ui import ui
 
 
