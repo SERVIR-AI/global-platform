@@ -441,6 +441,16 @@ def test_fetch_attaches_one_event_success(aoi, monkeypatch, log):
     assert out["aoi"] == aoi                                      # business logic untouched
 
 
+def test_fetch_names_a_tagged_l2_grid_computed(aoi, monkeypatch, log):
+    """A Layer-2 grid carrying its weights tag is computed, and the trace says so."""
+    layer = "risk_flood_l2__3f9a2c1e"
+    monkeypatch.setattr(gm.ingest, "ensure_aoi", lambda *a, **k: aoi)
+    monkeypatch.setattr(gm.combine, "combine_l2", lambda aoi, hazard: f"{hazard}.tif")
+    out = gm.fetch({"place": "Testville", "tiffs": [layer], "events": []})
+    assert out["events"][0]["l2_computed"] == [layer]
+    assert out["trace"][-1] == f"hazard/risk raster → {layer} (computed: Hazard × Vulnerability)"
+
+
 def test_fetch_attaches_one_event_failure(monkeypatch, log):
     def boom(*a, **k):
         raise ValueError("no administrative boundary for 'Atlantis'")

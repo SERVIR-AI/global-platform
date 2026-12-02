@@ -371,7 +371,8 @@ def fetch(state: State) -> dict:
         trace = [f"boundary → {aoi['name']}  [{aoi.get('how') or 'cached AOI'}]",
                  "exposure (OSM) → " + " · ".join(f"{ly} {c.get(ly, '?')}" for ly in ingest.ASSET_LAYERS)]
         if state.get("tiffs"):
-            bits = [f"{l} (computed: Hazard × Vulnerability)" if l.startswith("risk_") and l.endswith("_l2")
+            bits = [f"{l} (computed: Hazard × Vulnerability)"
+                    if l.startswith("risk_") and re.search(combine.L2_SUFFIX, l)
                     else f"{l} clipped" for l in state["tiffs"]]
             trace.append("hazard/risk raster → " + ", ".join(bits))
         trace_event = _emit(aoi=aoi, error=None)
