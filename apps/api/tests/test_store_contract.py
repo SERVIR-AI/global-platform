@@ -1,6 +1,7 @@
 """What the store promises its callers, whatever database is behind it: each operation's result,
 its order and its precision, the merge rules, and the cap's one locked transaction."""
 import math
+import sqlite3
 import threading
 
 import pytest
@@ -145,6 +146,27 @@ def test_sqlite_runs_in_wal_mode(fresh, tmp_path):
         assert con.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     finally:
         con.close()
+
+
+def test_migrations_are_applied_once_and_recorded(fresh):
+    adapter = store._db()
+    with adapter.transaction("schema") as tx:                      # what the next start does
+        db._migrate(tx, db.read_migrations(store.MIGRATIONS / "sqlite"))
+    assert adapter.run("SELECT version, name FROM schema_migrations") == [(1, "0001_tables")]
+
+
+def test_a_store_file_from_before_the_migrations_keeps_its_rows(tmp_path, monkeypatch):
+    con = sqlite3.connect(tmp_path / "grp.db")
+    con.execute("CREATE TABLE receipts (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, "
+                "body TEXT NOT NULL)")
+    con.execute("INSERT INTO receipts VALUES (?, ?, ?)",
+                ("a" * 16, AT, '{"question": "q", "receipt_id": "' + "a" * 16 + '"}'))
+    con.commit()
+    con.close()
+    monkeypatch.setattr(store, "_db_path", lambda: tmp_path / "grp.db")
+    store.init()
+    assert store.load_receipt("a" * 16)["question"] == "q" and store.counts()["receipts"] == 1
+    assert store._db().run("SELECT version FROM schema_migrations") == [(1,)]
 
 
 def test_a_bad_statement_is_an_error_not_busy(fresh):
