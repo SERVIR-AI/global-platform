@@ -147,7 +147,14 @@ def test_sqlite_runs_in_wal_mode(fresh, tmp_path):
         con.close()
 
 
-def test_a_sqlite_file_that_will_not_open_is_busy(tmp_path, monkeypatch):
+def test_a_bad_statement_is_an_error_not_busy(fresh):
+    with pytest.raises(store.StoreError) as raised:
+        store._db().run("SELECT no_such_column FROM packs")
+    assert not isinstance(raised.value, store.StoreBusy)
+
+
+def test_a_sqlite_file_that_will_not_open_is_an_error_not_busy(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "_db_path", lambda: tmp_path)        # a folder, not a file
-    with pytest.raises(store.StoreBusy):
+    with pytest.raises(store.StoreError) as raised:
         store.load_pack("0" * 16)
+    assert not isinstance(raised.value, store.StoreBusy)

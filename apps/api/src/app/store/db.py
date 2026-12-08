@@ -17,7 +17,8 @@ class StoreError(Exception):
 
 
 class StoreBusy(StoreError):
-    """The database was busy or could not be opened; the same call may work in a moment."""
+    """A lock did not free in time, or the database was too busy to take the call; the same call
+    may work in a moment."""
 
 
 class Tx(Protocol):
@@ -34,10 +35,9 @@ class Adapter(Tx, Protocol):
 def _sqlite_errors() -> Iterator[None]:
     try:
         yield
-    except sqlite3.OperationalError as exc:            # locked, busy, the file will not open
-        raise StoreBusy(str(exc)) from exc
     except sqlite3.Error as exc:
-        raise StoreError(str(exc)) from exc
+        busy = getattr(exc, "sqlite_errorname", "").startswith(("SQLITE_BUSY", "SQLITE_LOCKED"))
+        raise (StoreBusy if busy else StoreError)(str(exc)) from exc
 
 
 class _SqliteTx:
