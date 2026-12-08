@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from app.config import get_settings
 from app.graph import graph as gm
-from app.geo import store
+from app.geo import overlay
 from app.main import app
 
 pytestmark = pytest.mark.skipif(
@@ -19,10 +19,10 @@ def test_live_gemini_round_trip(aoi, monkeypatch, log):
     """Real Gemini call: route + finalize hit the live API; the answer must quote operate's number."""
     monkeypatch.setattr(gm.ingest, "ensure_aoi", lambda *a, **k: aoi)
     monkeypatch.setattr(gm.ingest, "hazard_clip", lambda place, layer: aoi[layer])
-    expected = store.roads_in_hazard(aoi, "hazard_flood")["length_km"]
+    expected = overlay.roads_in_hazard(aoi, "hazard_flood")["length_km"]
 
     log("REQUEST", "POST /api/chat provider=gemini  'How many km of road are flooded in Riverford?'")
-    log("OPERATE", f"real store.roads_in_hazard -> {expected} km (geo stubbed; LLM is live)")
+    log("OPERATE", f"real overlay.roads_in_hazard -> {expected} km (geo stubbed; LLM is live)")
     r1 = TestClient(app).post("/api/chat", json={
         "messages": [{"role": "user", "content": "How many kilometres of road are flooded in Riverford?"}],
         "provider": "gemini"})

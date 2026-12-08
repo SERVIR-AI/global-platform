@@ -38,7 +38,7 @@ POST /api/chat → route → resolve → fetch → operate → finalize → JSON
 - **resolve** — offers exposure / precomputed-risk (L1) / recomputed-risk (L2), only the paths whose
   data exists, and pauses for the user's pick (resumed on the same `thread_id`).
 - **fetch** — clips the OSM assets + the chosen hazard/risk raster to the AOI (L2 grids are computed here).
-- **operate** — `geo/store.py`: the only place a number is born (the spatial overlay).
+- **operate** — `geo/overlay.py`: the only place a number is born (the spatial overlay).
 - **finalize** — phrases the answer, quoting the number and citing the source.
 
 On a decline (no place / unavailable layer) or a fetch failure, the answer is returned
@@ -66,7 +66,7 @@ src/app/
     ├── align.py            # resample any 1–5 layer onto the hazard grid
     ├── verify.py / schema.py / rasterstats.py  # per-raster contracts + windowed checks
     ├── byod_verify.py / byod_registry.py  # verify + per-thread registry for user-uploaded layers
-    ├── store.py            # the deterministic spatial ops (the only numbers)
+    ├── overlay.py          # the deterministic spatial ops (the only numbers)
     ├── operations.py       # tool schemas + dispatch
     ├── viz.py              # builds the map-visualization payload for the frontend
     ├── tiffs.py / drive_tifs.py  # hazard catalog (conf/tiffs.yml) + Drive ids

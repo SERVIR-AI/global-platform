@@ -4,7 +4,7 @@ and the checkpointer keeps multi-turn memory.
 """
 
 from app.graph import graph as gm
-from app.geo import store
+from app.geo import overlay
 
 
 def _cfg(client, thread):
@@ -38,12 +38,12 @@ def test_add_reset_wipes_left_and_strips_the_marker(log):
 def test_success_path_grounded_and_traced(aoi, make_client, monkeypatch, log):
     """route picks the op, operate computes the number, finalize quotes it, and the trace marks it grounded."""
     _patch_fetch(monkeypatch, aoi)
-    expected = store.roads_in_hazard(aoi, "hazard_flood")["length_km"]
+    expected = overlay.roads_in_hazard(aoi, "hazard_flood")["length_km"]
     client = make_client(("tool", "roads_in_hazard", {"place": "Testville", "hazard_layers": ["hazard_flood"]}))
 
     log("INPUT", "user: 'flooded roads in Testville?'")
     log("ROUTE", "stub LLM -> tool_call roads_in_hazard(place=Testville, hazard_layers=[hazard_flood])")
-    log("OPERATE", f"real store.roads_in_hazard -> {expected} km (the only place a number is born)")
+    log("OPERATE", f"real overlay.roads_in_hazard -> {expected} km (the only place a number is born)")
     graph, cfg = gm._build_graph(), _cfg(client, "ok")
     graph.invoke({"messages": [{"role": "user", "content": "flooded roads in Testville?"}]}, cfg)  # agent asks
     out = graph.invoke({"messages": [{"role": "user", "content": "1"}]}, cfg)  # choose exposure (raw hazard)
@@ -265,7 +265,7 @@ def test_events_reset_each_turn(aoi, make_client, monkeypatch, log):
 def test_operate_attaches_one_event_success(aoi, log):
     """operate() attaches its event as a plain [event] — NOT [_RESET, event], since it's
     never the turn's first node."""
-    expected = store.roads_in_hazard(aoi, "hazard_flood")["length_km"]
+    expected = overlay.roads_in_hazard(aoi, "hazard_flood")["length_km"]
     state = {"operation": "roads_in_hazard", "aoi": aoi, "tiffs": ["hazard_flood"],
               "op_args": {}, "events": []}
     out = gm.operate(state)
@@ -343,7 +343,7 @@ def test_finalize_attaches_one_event_error(log):
 
 
 def test_finalize_attaches_one_event_llm_phrase(aoi, make_client, log):
-    result = store.roads_in_hazard(aoi, "hazard_flood")
+    result = overlay.roads_in_hazard(aoi, "hazard_flood")
     client = make_client(("text", "unused — StubClient's finalize branch ignores this"))
     state = {"messages": [{"role": "user", "content": "flooded roads in Testville?"}],
               "place": "Testville", "operation": "roads_in_hazard", "op_args": {},

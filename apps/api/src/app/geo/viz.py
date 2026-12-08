@@ -16,7 +16,7 @@ from rasterio import features as rfeatures
 from shapely.geometry import mapping, shape
 from shapely.ops import unary_union
 
-from . import store, tiffs
+from . import overlay, tiffs
 
 # A generic low->high severity ramp (1..5). One source of truth for feature colors,
 # the raster ramp, and the legend swatches.
@@ -29,7 +29,7 @@ def legend_colored(hazard):
     severity ramp when the layer carries no catalog legend (e.g. a user-uploaded BYOD layer)."""
     labels = tiffs.legend(hazard) if hazard else {}
     return {s: {"label": labels.get(s, _DEFAULT_LABELS[s]), "color": SEVERITY_COLORS[s]}
-            for s in range(1, store.CLASS_MAX + 1)}
+            for s in range(1, overlay.CLASS_MAX + 1)}
 
 
 def _features(path):
@@ -89,7 +89,7 @@ def _asset_features(aoi, method, layer, sev, hz_sev=None, rk_sev=None, cap=None)
         # the count's total. A bundle fetched by bbox carries points past the
         # boundary; they used to be drawn (grey) and never counted.
         from shapely.geometry import Point
-        boundary = store._boundary(aoi)
+        boundary = overlay._boundary(aoi)
         for ft in _features(aoi[layer]):
             x, y = ft["geometry"]["coordinates"][:2]
             if not boundary.contains(Point(x, y)):
@@ -112,7 +112,7 @@ def _vectorized_hazard(clip_path):
     with rasterio.open(clip_path) as src:
         arr = src.read(1)
         feats = []
-        for cls in range(1, store.CLASS_MAX + 1):
+        for cls in range(1, overlay.CLASS_MAX + 1):
             m = (arr == cls).astype("uint8")
             if not m.any():
                 continue
@@ -131,10 +131,10 @@ def build_payload(aoi, result):
     layer = "roads" if is_roads else result.get("layer")
 
     aoi_feature, bounds = _aoi_feature(aoi)
-    sev = store._Severity(aoi[hazard]) if hazard and hazard in aoi else None
+    sev = overlay._Severity(aoi[hazard]) if hazard and hazard in aoi else None
     hz_name, rk_name = result.get("hazard_grid_layer"), result.get("risk_grid_layer")
-    hz_sev = store._Severity(aoi[hz_name]) if hz_name and hz_name in aoi else None
-    rk_sev = store._Severity(aoi[rk_name]) if rk_name and rk_name in aoi else None
+    hz_sev = overlay._Severity(aoi[hz_name]) if hz_name and hz_name in aoi else None
+    rk_sev = overlay._Severity(aoi[rk_name]) if rk_name and rk_name in aoi else None
     features = _asset_features(aoi, method, layer, sev, hz_sev, rk_sev)
     # Every other counted point layer rides along, bounded, so a map can show a
     # hub's evacuation centres beside the schools instead of one or the other.
