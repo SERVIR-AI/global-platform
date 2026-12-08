@@ -75,6 +75,9 @@ class Settings(BaseSettings):
     # conf/ and cache/ live at the repo root. Defaults are absolute (resolved from
     # _REPO_ROOT) so launch directory doesn't matter; override via env if needed.
     cache_dir: Path = _REPO_ROOT / "cache"
+    # The store's database: a postgresql:// URL, or empty for the SQLite file under cache_dir,
+    # which stays only as the way back while the platform moves to Postgres.
+    grp_store_url: str = ""
     tiffs_dir: Path = cache_dir / "tiffs"
     traces_dir: Path = cache_dir / "traces"
     prompts_path: Path = _REPO_ROOT / "conf" / "prompts.yml"

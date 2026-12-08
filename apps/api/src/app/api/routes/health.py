@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from ... import __version__, authz
+from ... import __version__, authz, store
 from ...config import get_settings
 
 router = APIRouter()
@@ -13,9 +13,11 @@ def health() -> dict:
     so a deploy is confirmed over HTTPS rather than by reading the host. `authorization`
     says whether the store can answer (off | ok | unreachable | store-missing), probed
     without creating anything: with the store down every check fails closed, which from
-    the outside looks like a platform that lost its contributed layers."""
+    the outside looks like a platform that lost its contributed layers. `database` says
+    which database holds the records (sqlite | postgres) and whether it answers (ok |
+    unreachable)."""
     settings = get_settings()
-    store = authz.health()
+    authorization = authz.health()
     return {
         "status": "ok",
         "app": settings.app_name,
@@ -24,5 +26,6 @@ def health() -> dict:
         "commit": settings.grp_build_commit or None,
         "image_digest": settings.grp_image_digest or None,
         # the public page says whether the store answers, not where it is
-        "authorization": {"store": store["store"], "reason": store["reason"]},
+        "authorization": {"store": authorization["store"], "reason": authorization["reason"]},
+        "database": store.health(),
     }
