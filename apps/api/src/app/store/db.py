@@ -4,13 +4,23 @@ migrations, and turns the driver's errors into the store's own, so callers never
 
 from __future__ import annotations
 
+import atexit
+import hashlib
 import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Callable, ContextManager, Iterator, Protocol, Sequence
 
+import psycopg
+from psycopg.conninfo import conninfo_to_dict
+from psycopg_pool import ConnectionPool, PoolTimeout
+
 BUSY_S = 5.0                    # how long a statement waits for a lock before StoreBusy
+POOL_SIZE = 8                   # Postgres connections per worker process
+MIGRATE_S = 300.0               # how long a starting process waits while another migrates
 
 
 class StoreError(Exception):
@@ -28,9 +38,12 @@ class Tx(Protocol):
 
 
 class Adapter(Tx, Protocol):
+    engine: str
     def transaction(self, lock: str) -> ContextManager[Tx]: ...
     def ensure_schema(self) -> None: ...
 
+
+# --- migrations ----------------------------------------------------------------------------
 
 def read_migrations(folder: Path) -> list[tuple[int, str, list[str]]]:
     """The numbered migrations in `folder`, oldest first: (version, name, statements). A file is
@@ -58,6 +71,8 @@ def _migrate(tx: Tx, steps) -> None:
                (version, name, datetime.now(timezone.utc).isoformat()))
 
 
+# --- SQLite: the way back during the switch -------------------------------------------------
+
 @contextmanager
 def _sqlite_errors() -> Iterator[None]:
     try:
@@ -84,6 +99,8 @@ class Sqlite:
     """One file and a fresh connection per call, in WAL mode, which keeps concurrent requests
     and processes safe. `path` is asked on every call; a file gets the migrations it lacks the
     first time this process opens it."""
+
+    engine = "sqlite"
 
     def __init__(self, path: Callable[[], Path], migrations: Path):
         self._path, self._steps = path, read_migrations(migrations)
@@ -139,3 +156,129 @@ class Sqlite:
 
     def ensure_schema(self) -> None:
         self._call(lambda con: None)
+
+
+# --- Postgres ---------------------------------------------------------------------------------
+
+_BUSY_SQLSTATES = {
+    "55P03",    # lock_not_available: a lock did not free within lock_timeout
+    "40P01",    # deadlock_detected
+    "40001",    # serialization_failure
+    "53300",    # too_many_connections
+    "57P03",    # cannot_connect_now: the server is starting up or shutting down
+}
+
+
+@contextmanager
+def _postgres_errors() -> Iterator[None]:
+    try:
+        yield
+    except PoolTimeout as exc:                  # no connection came free within BUSY_S
+        raise StoreBusy(str(exc)) from exc
+    except psycopg.Error as exc:
+        raise (StoreBusy if exc.sqlstate in _BUSY_SQLSTATES else StoreError)(str(exc)) from exc
+
+
+@lru_cache(maxsize=512)
+def _pg(sql: str) -> str:
+    """The store's statement with psycopg's placeholders: ? becomes %s, a literal % doubles."""
+    return sql.replace("%", "%%").replace("?", "%s")
+
+
+def _ms(seconds: float) -> str:
+    return f"{int(seconds * 1000)}ms"
+
+
+def _configure(con: psycopg.Connection) -> None:
+    """Every new connection: a statement gives up on a lock after BUSY_S, as on SQLite, and a
+    transaction is READ COMMITTED whatever the server's default, so the cap's read after its
+    lock sees the slot the previous holder committed."""
+    con.execute("SELECT set_config('lock_timeout', %s, false)", (_ms(BUSY_S),))
+    con.isolation_level = psycopg.IsolationLevel.READ_COMMITTED
+
+
+def _lock(con: psycopg.Connection, name: str, wait_s: float | None = None) -> None:
+    """Take the transaction's advisory lock for `name`, waiting at most `wait_s` (BUSY_S unless
+    given); the statements after it wait at most BUSY_S for their own locks."""
+    key = int.from_bytes(hashlib.blake2b(name.encode(), digest_size=8).digest(), "big", signed=True)
+    con.execute("SELECT set_config('lock_timeout', %s, true)", (_ms(wait_s or BUSY_S),))
+    con.execute("SELECT pg_advisory_xact_lock(%s)", (key,))
+    if wait_s:
+        con.execute("SELECT set_config('lock_timeout', %s, true)", (_ms(BUSY_S),))
+
+
+class _PostgresTx:
+    def __init__(self, con: psycopg.Connection):
+        self._con = con
+
+    def run(self, sql: str, args: Sequence = ()) -> list[tuple]:
+        cur = self._con.execute(_pg(sql), args)
+        return cur.fetchall() if cur.description else []
+
+    def rowcount(self, sql: str, args: Sequence = ()) -> int:
+        return self._con.execute(_pg(sql), args).rowcount
+
+
+class Postgres:
+    """Postgres through psycopg 3, with a pool of up to POOL_SIZE connections per process, opened
+    on first use, so each worker process opens its own; a connection the server has closed is
+    replaced when it is handed out. A statement runs on its own in autocommit; a transaction
+    first takes the advisory lock named by `lock`, the way BEGIN IMMEDIATE holds SQLite's one
+    write lock, but per name, so one contributor's calls queue and others' do not."""
+
+    engine = "postgres"
+
+    def __init__(self, url: str, migrations: Path):
+        self._url, self._steps = url, read_migrations(migrations)
+        self._pool: ConnectionPool | None = None
+        self._opening = threading.Lock()
+
+    def _open(self) -> ConnectionPool:
+        with self._opening:
+            if self._pool is None:
+                pool = ConnectionPool(self._url, min_size=1, max_size=POOL_SIZE, open=False,
+                                      timeout=BUSY_S, kwargs={"autocommit": True},
+                                      configure=_configure, check=ConnectionPool.check_connection,
+                                      name="store")
+                try:
+                    try:
+                        pool.open(wait=True, timeout=BUSY_S)
+                    except PoolTimeout as exc:
+                        where = conninfo_to_dict(self._url)
+                        raise StoreError(f"could not connect to the database {where.get('dbname', '')} "
+                                         f"on {where.get('host', 'localhost')}:{where.get('port', 5432)} "
+                                         f"within {BUSY_S:g} s; the psycopg.pool warnings say why") from exc
+                    with pool.connection() as con, con.transaction():
+                        _lock(con, "schema", wait_s=MIGRATE_S)
+                        _migrate(_PostgresTx(con), self._steps)
+                except BaseException:
+                    pool.close()
+                    raise
+                atexit.register(pool.close)
+                self._pool = pool
+            return self._pool
+
+    def close(self) -> None:
+        """Close the connections; the next call opens them again."""
+        with self._opening:
+            pool, self._pool = self._pool, None
+        if pool is not None:
+            pool.close()
+
+    def run(self, sql: str, args: Sequence = ()) -> list[tuple]:
+        with _postgres_errors(), self._open().connection() as con:
+            return _PostgresTx(con).run(sql, args)
+
+    def rowcount(self, sql: str, args: Sequence = ()) -> int:
+        with _postgres_errors(), self._open().connection() as con:
+            return _PostgresTx(con).rowcount(sql, args)
+
+    @contextmanager
+    def transaction(self, lock: str) -> Iterator[_PostgresTx]:
+        with _postgres_errors(), self._open().connection() as con, con.transaction():
+            _lock(con, lock)
+            yield _PostgresTx(con)
+
+    def ensure_schema(self) -> None:
+        with _postgres_errors():
+            self._open()

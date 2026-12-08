@@ -1,6 +1,11 @@
-"""Durable id->object persistence — one SQLite file shipped with the server
-(cache/mcp/grp.db). Holds runtime RECORD-state only: packs, groundedness reports,
-receipts. Human-facing config/registries stay diff-able files, not in here.
+"""The platform's records, in seven tables: evidence packs, groundedness reports and receipts
+(append-only), contributions (their status changes under review), the people behind contributor
+ids, submission jobs (kept 24 h) and the hourly cap's slots. Human-facing config and registries
+stay diff-able files, not in here.
+
+GRP_STORE_URL names the database: a postgresql:// URL is Postgres; empty, the SQLite file
+cache/mcp/grp.db, kept only as the way back during the switch. The tables come from the numbered
+migrations in migrations/<engine>/, applied once per database at start-up.
 
 This is the state that makes rule 3 (replayable) real. It is NOT the rule-7
 retention institution: immutability (append-only) and an open self-hostable
@@ -37,16 +42,38 @@ def _db_path() -> Path:
 MIGRATIONS = Path(__file__).parent / "migrations"
 _ALL_TABLES = (*_TABLES, "contributions", "people", "contribution_jobs", "contribution_slots")
 _SQLITE = db.Sqlite(lambda: _db_path(), MIGRATIONS / "sqlite")
+_POSTGRES: dict[str, db.Postgres] = {}
 
 
 def _db() -> db.Adapter:
-    return _SQLITE
+    """The database GRP_STORE_URL names, or the SQLite file when it names none."""
+    url = get_settings().grp_store_url
+    if not url:
+        return _SQLITE
+    found = _POSTGRES.get(url)
+    if found is None:
+        if not url.startswith(("postgresql://", "postgres://")):
+            raise StoreError("GRP_STORE_URL is not a postgresql:// URL")
+        found = _POSTGRES.setdefault(url, db.Postgres(url, MIGRATIONS / "postgres"))
+    return found
 
 
 def init() -> None:
-    """Apply the migrations the database lacks, before serving. The SQLite file is made here
-    too, so a replicator has a WAL to follow from boot."""
+    """Apply the migrations the database lacks, before serving. A database that does not answer
+    raises, so the server refuses to start rather than serve without its records. The SQLite
+    file is made here too, so a replicator has a WAL to follow from boot."""
     _db().ensure_schema()
+
+
+def health() -> dict:
+    """For /api/health: which database the store runs on and whether it answers, never where."""
+    try:
+        adapter = _db()
+        adapter.run("SELECT 1")
+    except StoreError:
+        return {"engine": "postgres" if get_settings().grp_store_url else "sqlite",
+                "status": "unreachable"}
+    return {"engine": adapter.engine, "status": "ok"}
 
 
 def counts() -> dict[str, int]:

@@ -5,6 +5,7 @@ import atexit
 import json
 import shutil
 import tempfile
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -22,6 +23,9 @@ os.environ.pop("GRP_AUTHKIT_CLIENT_ID", None)
 # Auto-approve is ON by default in the product for now; the suite exercises the human
 # review path (stage -> preview -> approve/reject) unless a test switches it on.
 os.environ["GRP_AUTO_APPROVE"] = "0"
+# The suite never uses the database the developer's .env names (GRP_STORE_URL); it runs on
+# the Postgres server GRP_TEST_STORE_URL names, or on SQLite in a temporary folder.
+os.environ["GRP_STORE_URL"] = ""
 import rasterio
 from rasterio.transform import from_bounds
 
@@ -43,6 +47,47 @@ def _suite_path() -> Path:
 
 
 store._db_path = _suite_path
+
+# On Postgres the suite gets a database of its own on that server, dropped at the end, and each
+# store file a test points at (store._db_path) is a schema there, so a test that asks for an
+# empty store still gets one. Only the suite's own schema and the newest keep connections open.
+_TEST_SERVER = os.environ.get("GRP_TEST_STORE_URL", "")
+if _TEST_SERVER:
+    import psycopg
+    from psycopg.conninfo import make_conninfo
+    from app.store import db as store_db
+
+    _SUITE_DB = f"grp_suite_{os.getpid()}"
+    with psycopg.connect(_TEST_SERVER, autocommit=True) as _con:
+        _con.execute(f'DROP DATABASE IF EXISTS "{_SUITE_DB}"')
+        _con.execute(f'CREATE DATABASE "{_SUITE_DB}"')
+    _SUITE_URL = make_conninfo(_TEST_SERVER, dbname=_SUITE_DB)
+    _schemas: dict[Path, store_db.Postgres] = {}
+    _making = threading.Lock()
+
+    def _schema_for(path: Path) -> store_db.Postgres:
+        with _making:
+            found = _schemas.get(path)
+            if found is None:
+                name = f"store_{len(_schemas)}"
+                with psycopg.connect(_SUITE_URL, autocommit=True) as con:
+                    con.execute(f'CREATE SCHEMA "{name}"')
+                for other, adapter in _schemas.items():
+                    if other != _SUITE_STORE:
+                        adapter.close()
+                found = _schemas[path] = store_db.Postgres(
+                    make_conninfo(_SUITE_URL, options=f"-c search_path={name}"),
+                    store.MIGRATIONS / "postgres")
+            return found
+
+    store._db = lambda: _schema_for(store._db_path())
+
+    @atexit.register
+    def _drop_suite_database():
+        for adapter in _schemas.values():
+            adapter.close()
+        with psycopg.connect(_TEST_SERVER, autocommit=True) as con:
+            con.execute(f'DROP DATABASE IF EXISTS "{_SUITE_DB}" WITH (FORCE)')
 
 
 @pytest.fixture
