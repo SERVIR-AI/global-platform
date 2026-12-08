@@ -9,7 +9,7 @@ from rasterio.transform import from_bounds
 
 from app.config import get_settings
 from app.contrib import rasters, staging
-from app.geo import combine, ingest, store, vectors
+from app.geo import combine, ingest, overlay, vectors
 from app.mcp import assemble, packs
 from app.packs.risk import synthesis as risk
 
@@ -160,13 +160,13 @@ def test_a_landed_hazard_with_a_value_past_the_contract_declines_in_words(aoi, t
         dst.write(arr, 1)
     a = {**aoi, "hazard_bad": str(bad)}
     with pytest.raises(ValueError) as e:
-        store.count_in_hazard(a, "hazard_bad", "hospitals")
+        overlay.count_in_hazard(a, "hazard_bad", "hospitals")
     log("OUTPUT", str(e.value)[:150])
     assert "300" in str(e.value) and "classes 1..5" in str(e.value)
     with pytest.raises(ValueError):
-        store.roads_in_hazard(a, "hazard_bad")
+        overlay.roads_in_hazard(a, "hazard_bad")
     # and the pack turns it into a governed decline, not a transport error
-    assert store.count_in_hazard(a, "hazard_flood", "hospitals")["count"] == 1   # the good layer still counts
+    assert overlay.count_in_hazard(a, "hazard_flood", "hospitals")["count"] == 1   # the good layer still counts
 
 
 # ----------------------------------------------------------------- H4: weights reach contributed layers

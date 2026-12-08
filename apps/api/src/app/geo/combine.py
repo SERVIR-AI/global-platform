@@ -6,7 +6,7 @@ the hazard grid. The crossing rule and per-hazard weights live in conf/risk_l2.y
 Per cell: V = weighted average of the vulnerability classes (a nodata vulnerability
 cell is dropped and its weight renormalized); Risk = clip(round(Hazard*V/5), 1, 5);
 nodata (0) where the hazard is nodata or every vulnerability layer is nodata there.
-The result is written in the same 1-5 contract as a clipped hazard, so store._Severity
+The result is written in the same 1-5 contract as a clipped hazard, so overlay._Severity
 samples it and the map renders it with no new code.
 """
 import os
