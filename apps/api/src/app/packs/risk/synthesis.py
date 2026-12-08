@@ -18,8 +18,8 @@ from __future__ import annotations
 import os
 import re
 
-from ...geo import (combine, ingest, layer_values, rasterstats, registry as geo_registry, schema,
-                    store as geostore, tiffs, viz)
+from ...geo import (combine, ingest, layer_values, overlay, rasterstats, registry as geo_registry,
+                    schema, tiffs, viz)
 
 SECTIONS = (
     "## What the numbers show",
@@ -313,7 +313,7 @@ def _severity_text(by_severity: dict, legend: dict, noun: str = "class") -> str:
 
 def _series(sid: str, by_severity: dict, legend: dict, unit: str) -> dict | None:
     pts = []
-    for cls in range(1, geostore.CLASS_MAX + 1):
+    for cls in range(1, overlay.CLASS_MAX + 1):
         v = (by_severity or {}).get(cls, (by_severity or {}).get(str(cls)))
         pts.append({"t": f"class {cls}", "v": int(v or 0),
                     "c": legend.get(cls, "")})
@@ -515,7 +515,7 @@ def gather_risk_evidence(target: dict, focus: str, trace: list,
     # table and mean opposite things.
     declined = (aoi.get("assets_declined") or {}).get("layers") or []
     assets: dict = {}
-    hz_sev = geostore._Severity(aoi[hz])
+    hz_sev = overlay._Severity(aoi[hz])
     if declined:
         gaps.insert(0, (
             f"{', '.join(declined)} were NOT counted for "
@@ -540,8 +540,8 @@ def gather_risk_evidence(target: dict, focus: str, trace: list,
             # fixture). Say so; never crash, never read it as zero.
             trace.append(f"exposure[{layer}] absent from this AOI bundle — not counted")
             continue
-        total = geostore.count_features(aoi, layer)["count"]
-        r = geostore.count_in_hazard(aoi, hz, layer, min_severity=min_sev)
+        total = overlay.count_features(aoi, layer)["count"]
+        r = overlay.count_in_hazard(aoi, hz, layer, min_severity=min_sev)
         counts[layer] = {"exposed": r["count"], "total": total,
                          "by_severity": r["by_severity"]}
         # The places behind the count. A count of "8 of 8 centres" that cannot
@@ -606,7 +606,7 @@ def gather_risk_evidence(target: dict, focus: str, trace: list,
         if not layer.startswith("population_"):
             continue
         try:
-            r = geostore.people_in_hazard(aoi, hz, layer, min_severity=min_sev)
+            r = overlay.people_in_hazard(aoi, hz, layer, min_severity=min_sev)
         except Exception as exc:
             gaps.append(f"people exposed could not be computed from {layer}: "
                         f"{type(exc).__name__}: {exc}")
@@ -644,7 +644,7 @@ def gather_risk_evidence(target: dict, focus: str, trace: list,
         trace.append(f"people[{layer}] {r['count']}/{r['total']}")
 
     if "roads" not in declined:
-        rr = geostore.roads_in_hazard(aoi, hz, min_severity=min_sev)
+        rr = overlay.roads_in_hazard(aoi, hz, min_severity=min_sev)
         counts["roads"] = {"exposed_km": round(rr["length_km"], 1),
                            "total_km": round(rr["total_road_km"], 1)}
         n += 1
@@ -669,13 +669,13 @@ def gather_risk_evidence(target: dict, focus: str, trace: list,
     # citations, exactly which vulnerability layers went in and how few they are.
     risk_key, risk_weights = _l2_risk(aoi, hz, trace, gaps)
     if risk_key:
-        rk_sev = geostore._Severity(aoi[risk_key])
+        rk_sev = overlay._Severity(aoi[risk_key])
         for layer in geo_registry.countable():
             if layer not in aoi:
                 continue
             if layer in declined:
                 continue
-            rk = geostore.count_in_hazard(aoi, risk_key, layer, min_severity=min_sev)
+            rk = overlay.count_in_hazard(aoi, risk_key, layer, min_severity=min_sev)
             counts[layer]["at_risk"] = rk["count"]
             counts[layer]["by_risk"] = rk["by_severity"]
             for it in (assets.get(layer) or {}).get("items", []):
@@ -700,7 +700,7 @@ def gather_risk_evidence(target: dict, focus: str, trace: list,
             if sr:
                 cit["series"] = sr
             citations.append(cit)
-        rrk = (geostore.roads_in_hazard(aoi, risk_key, min_severity=min_sev)
+        rrk = (overlay.roads_in_hazard(aoi, risk_key, min_severity=min_sev)
                if "roads" not in declined else None)
         if rrk is not None:
             counts["roads"]["at_risk_km"] = round(rrk["length_km"], 1)
@@ -1015,8 +1015,8 @@ def _asset_places(aoi, layer, hz_sev, min_sev, name_field, total, exposed):
     out["name_field"] = key
     items = []
     try:
-        feats = geostore._features(aoi[layer])
-        boundary = geostore._boundary(aoi)
+        feats = overlay._features(aoi[layer])
+        boundary = overlay._boundary(aoi)
     except (OSError, ValueError, KeyError):
         return out
     for i, ft in enumerate(feats):
@@ -1152,7 +1152,7 @@ _PARSE_TOOLS = [{
                 "hazard": {"type": "string",
                            "description": "hazard type, e.g. flood, cyclone, "
                                           "earthquake, drought, fire"},
-                "min_severity": {"type": "integer", "minimum": 1, "maximum": geostore.CLASS_MAX},
+                "min_severity": {"type": "integer", "minimum": 1, "maximum": overlay.CLASS_MAX},
                 "focus": {"type": "string"},
             },
             "required": ["place", "hazard"],

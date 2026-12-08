@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from app.config import get_settings
 from app.graph import graph as gm
-from app.geo import store
+from app.geo import overlay
 from app.main import app
 
 client = TestClient(app)
@@ -39,10 +39,10 @@ def test_round_trip_with_stub(aoi, make_client, monkeypatch, log):
     monkeypatch.setattr(gm.ingest, "hazard_clip", lambda place, layer: aoi[layer])
     stub = make_client(("tool", "roads_in_hazard", {"place": "Testville", "hazard_layers": ["hazard_flood"]}))
     monkeypatch.setattr(chat_route, "build_client", lambda provider: stub)
-    expected = store.roads_in_hazard(aoi, "hazard_flood")["length_km"]
+    expected = overlay.roads_in_hazard(aoi, "hazard_flood")["length_km"]
 
     log("REQUEST", "POST /api/chat provider=gemini  'flooded roads in Testville?'")
-    log("OPERATE", f"real store.roads_in_hazard -> {expected} km")
+    log("OPERATE", f"real overlay.roads_in_hazard -> {expected} km")
     r1 = client.post("/api/chat", json={
         "messages": [{"role": "user", "content": "flooded roads in Testville?"}], "provider": "gemini"})
     tid = r1.json()["thread_id"]                          # turn 1 -> the agent asks exposure / L1 / L2

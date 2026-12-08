@@ -281,7 +281,7 @@ def make_trace_event_operate(
 ) -> dict:
     """Build one operate step trace event. operate() never calls an LLM.
 
-    `result` is the raw store.py dict (None on failure); 
+    `result` is the raw overlay.py dict (None on failure); 
     `num` is operate()'s own already-computed result.get("length_km", result.get("count")).
     `min_severity` is passed in rather than read from `result` here. 
     on success it's `result.get("min_severity")`; 

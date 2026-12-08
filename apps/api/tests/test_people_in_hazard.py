@@ -6,7 +6,7 @@ import pytest
 import rasterio
 from rasterio.transform import from_origin
 
-from app.geo import store
+from app.geo import overlay
 
 
 def _write(path, arr, dtype):
@@ -34,20 +34,20 @@ def aoi(tmp_path, monkeypatch):
               open(tmp_path / "admin.geojson", "w"))
     from app.geo import ingest
     monkeypatch.setattr(ingest, "source_raster", lambda layer: str(tmp_path / f"{layer}.tif"))
-    monkeypatch.setattr(store.tiffs, "legend", lambda layer: {})
+    monkeypatch.setattr(overlay.tiffs, "legend", lambda layer: {})
     return {"name": "box", "admin": str(tmp_path / "admin.geojson"),
             "hazard_flood": str(tmp_path / "hazard_flood.tif")}
 
 
 def test_people_are_summed_by_hazard_class(aoi):
-    r = store.people_in_hazard(aoi, "hazard_flood", "population_test", min_severity=1)
+    r = overlay.people_in_hazard(aoi, "hazard_flood", "population_test", min_severity=1)
     assert r["total"] == 1000
     assert r["by_severity"] == {1: 0, 2: 200, 3: 0, 4: 300, 5: 0}
     assert r["count"] == 500
 
 
 def test_min_severity_cuts_the_low_classes(aoi):
-    r = store.people_in_hazard(aoi, "hazard_flood", "population_test", min_severity=3)
+    r = overlay.people_in_hazard(aoi, "hazard_flood", "population_test", min_severity=3)
     assert r["count"] == 300
     assert r["method"].startswith("people_in_hazard")
 
@@ -59,6 +59,6 @@ def test_the_polygon_mask_is_honoured(aoi, tmp_path):
     json.dump({"type": "FeatureCollection",
                "features": [{"type": "Feature", "geometry": poly, "properties": {"name": "east"}}]},
               open(tmp_path / "admin.geojson", "w"))
-    r = store.people_in_hazard(aoi, "hazard_flood", "population_test")
+    r = overlay.people_in_hazard(aoi, "hazard_flood", "population_test")
     assert r["total"] == 300
     assert r["by_severity"][4] == 300 and r["by_severity"][2] == 0

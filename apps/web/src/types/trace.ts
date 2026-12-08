@@ -233,7 +233,7 @@ export interface OperateStep extends TraceStepBase {
   operation: string | null;
   /**
    * The severity threshold the op used. null when the model never supplied one —
-   * deliberately NOT backfilled with store.py's implicit default.
+   * deliberately NOT backfilled with overlay.py's implicit default.
    */
   min_severity: number | null;
   /** null if the op failed. */
