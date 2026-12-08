@@ -1,14 +1,23 @@
 """What the store promises its callers, whatever database is behind it: each operation's result,
-its order and its precision, the merge rules, and the cap's one locked transaction."""
+its order and its precision, the merge rules, the cap's one locked transaction, the migrations,
+and which errors are busy. The suite runs these on Postgres when GRP_TEST_STORE_URL is set."""
 import math
+import os
+import sqlite3
 import threading
 
 import pytest
+from types import SimpleNamespace
+from fastapi.testclient import TestClient
 
 from app.store import db
 from app import store
 
 SINCE, AT = "2026-01-01T00:00:00+00:00", "2026-01-01T00:30:00+00:00"
+sqlite_only = pytest.mark.skipif(bool(os.environ.get("GRP_TEST_STORE_URL")),
+                                 reason="the suite runs on Postgres")
+postgres_only = pytest.mark.skipif(not os.environ.get("GRP_TEST_STORE_URL"),
+                                   reason="the suite runs on SQLite")
 
 
 @pytest.fixture
@@ -136,6 +145,7 @@ def test_a_contributor_held_by_another_call_is_busy_not_a_driver_error(fresh, mo
         holder.join()
 
 
+@sqlite_only
 def test_sqlite_runs_in_wal_mode(fresh, tmp_path):
     """SQLite only: the four worker processes read while one writes, and the replicator follows the
     WAL."""
@@ -147,7 +157,167 @@ def test_sqlite_runs_in_wal_mode(fresh, tmp_path):
         con.close()
 
 
-def test_a_sqlite_file_that_will_not_open_is_busy(tmp_path, monkeypatch):
+def test_migrations_are_applied_once_and_recorded(fresh):
+    adapter, ran = store._db(), []
+
+    class Recording:
+        def __init__(self, tx):
+            self.tx = tx
+
+        def run(self, sql, args=()):
+            ran.append(sql)
+            return self.tx.run(sql, args)
+
+        def rowcount(self, sql, args=()):
+            ran.append(sql)
+            return self.tx.rowcount(sql, args)
+    with adapter.transaction("schema") as tx:                      # what the next start does
+        db._migrate(Recording(tx), db.read_migrations(store.MIGRATIONS / adapter.engine),
+                    adapter.has_migrations)
+    assert adapter.run("SELECT version, name FROM schema_migrations") == [(1, "0001_tables")]
+    assert ran and not [s for s in ran if s.split()[0].upper() in ("CREATE", "ALTER", "DROP", "INSERT")]
+
+
+@sqlite_only
+def test_a_store_file_from_before_the_migrations_keeps_its_rows(tmp_path, monkeypatch):
+    con = sqlite3.connect(tmp_path / "grp.db")
+    con.execute("CREATE TABLE receipts (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, "
+                "body TEXT NOT NULL)")
+    con.execute("INSERT INTO receipts VALUES (?, ?, ?)",
+                ("a" * 16, AT, '{"question": "q", "receipt_id": "' + "a" * 16 + '"}'))
+    con.commit()
+    con.close()
+    monkeypatch.setattr(store, "_db_path", lambda: tmp_path / "grp.db")
+    store.init()
+    assert store.load_receipt("a" * 16)["question"] == "q" and store.counts()["receipts"] == 1
+    assert store._db().run("SELECT version FROM schema_migrations") == [(1,)]
+
+
+def test_a_bad_statement_is_an_error_not_busy(fresh):
+    with pytest.raises(store.StoreError) as raised:
+        store._db().run("SELECT no_such_column FROM packs")
+    assert not isinstance(raised.value, store.StoreBusy)
+
+
+@sqlite_only
+def test_a_sqlite_file_that_will_not_open_is_an_error_not_busy(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "_db_path", lambda: tmp_path)        # a folder, not a file
-    with pytest.raises(store.StoreBusy):
+    with pytest.raises(store.StoreError) as raised:
         store.load_pack("0" * 16)
+    assert not isinstance(raised.value, store.StoreBusy)
+
+
+def test_a_database_that_does_not_answer_stops_the_start(monkeypatch):
+    monkeypatch.setattr(db, "BUSY_S", 0.5)
+    dead = db.Postgres("postgresql://grp:secret@127.0.0.1:1/grp", store.MIGRATIONS / "postgres")
+    monkeypatch.setattr(store, "_db", lambda: dead)
+    from app.main import create_app
+    with pytest.raises(store.StoreError) as raised:
+        with TestClient(create_app()):
+            pass
+    assert "127.0.0.1:1" in str(raised.value) and "secret" not in str(raised.value)
+
+
+@sqlite_only
+def test_grp_store_url_picks_the_database(monkeypatch):
+    monkeypatch.setattr(db, "BUSY_S", 0.2)
+    monkeypatch.setattr(store, "_POSTGRES", {})
+    settings = SimpleNamespace(grp_store_url="")
+    monkeypatch.setattr(store, "get_settings", lambda: settings)
+    assert store._db() is store._SQLITE
+    settings.grp_store_url = "postgresql://grp@127.0.0.1:1/grp"
+    assert store._db().engine == "postgres" and store._db() is store._db()
+    assert store.health() == {"engine": "postgres", "status": "unreachable"}
+    settings.grp_store_url = "mysql://grp@127.0.0.1/grp"
+    with pytest.raises(store.StoreError):
+        store._db()
+
+
+def test_health_says_which_database_answers(fresh):
+    assert store.health() == {"engine": store._db().engine, "status": "ok"}
+
+
+def test_a_statement_that_waits_on_a_lock_gives_up_busy(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "BUSY_S", 0.5)
+    monkeypatch.setattr(store, "_db_path", lambda: tmp_path / "grp.db")
+    ident = store.save_contribution({"status": "pending", "kind": "raster", "contributor_id": "c"})
+    entered, release = threading.Event(), threading.Event()
+
+    def hold():
+        with store._db().transaction("another call") as tx:
+            tx.run("UPDATE contributions SET status = 'held' WHERE id = ?", (ident,))
+            entered.set()
+            release.wait(10)
+    holder = threading.Thread(target=hold)
+    holder.start()
+    assert entered.wait(5)
+    try:
+        with pytest.raises(store.StoreBusy):
+            store.update_contribution(ident, {"status": "approved"})
+    finally:
+        release.set()
+        holder.join()
+
+
+@postgres_only
+def test_a_connection_the_server_closed_is_replaced_not_an_error(fresh):
+    import psycopg
+    pid = store._db().run("SELECT pg_backend_pid()")[0][0]
+    with psycopg.connect(os.environ["GRP_TEST_STORE_URL"], autocommit=True) as admin:
+        assert admin.execute("SELECT pg_terminate_backend(%s, 5000)", (pid,)).fetchone()[0]
+    assert store.load_pack(store.save_pack({"pack": "risk"}))["pack"] == "risk"
+
+
+@postgres_only
+def test_transactions_are_read_committed_whatever_the_server_default(fresh):
+    adapter = store._db()
+    name = adapter.run("SELECT current_database()")[0][0]
+    adapter.run(f"ALTER DATABASE \"{name}\" SET default_transaction_isolation = 'serializable'")
+    try:
+        adapter.close()                                 # new connections take the new default
+        with adapter.transaction("a contributor") as tx:
+            assert tx.run("SHOW transaction_isolation") == [("read committed",)]
+    finally:
+        adapter.run(f"ALTER DATABASE \"{name}\" RESET default_transaction_isolation")
+        adapter.close()
+
+
+@postgres_only
+def test_a_starting_process_waits_while_another_applies_the_migrations(fresh, monkeypatch):
+    monkeypatch.setattr(db, "BUSY_S", 0.2)
+    adapter = store._db()
+    entered, release = threading.Event(), threading.Event()
+
+    def migrating():
+        with adapter.transaction("schema"):
+            entered.set()
+            release.wait(5)
+    other = threading.Thread(target=migrating)
+    other.start()
+    assert entered.wait(5)
+    threading.Timer(0.6, release.set).start()
+    try:
+        adapter.close()                                 # the next call opens it again, as a new process would
+        adapter.ensure_schema()
+    finally:
+        release.set()
+        other.join()
+
+
+def test_a_database_that_stops_answering_is_an_error_and_a_full_pool_is_busy(monkeypatch):
+    adapter = db.Postgres("postgresql://grp@127.0.0.1:1/grp", store.MIGRATIONS / "postgres")
+
+    class FullPool:
+        def connection(self):
+            raise db.PoolTimeout("couldn't get a connection after 5.00 sec")
+    monkeypatch.setattr(adapter, "_open", lambda: FullPool())
+
+    def refused(*args, **kwargs):
+        raise db.psycopg.OperationalError("connection refused")
+    monkeypatch.setattr(db.psycopg, "connect", refused)
+    with pytest.raises(store.StoreError) as raised:
+        adapter.run("SELECT 1")
+    assert not isinstance(raised.value, store.StoreBusy)
+    monkeypatch.setattr(db.psycopg, "connect", lambda *args, **kwargs: SimpleNamespace(close=lambda: None))
+    with pytest.raises(store.StoreBusy):
+        adapter.run("SELECT 1")

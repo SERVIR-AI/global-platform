@@ -35,6 +35,22 @@ jobs:
     name: python (${{ matrix.python }})
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    # The suite runs on Postgres, in a database of its own on this service; the store's own
+    # tests run on SQLite too, the way back while the platform moves.
+    services:
+      postgres:
+        image: postgres:17.12@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      GRP_TEST_STORE_URL: postgresql://postgres:postgres@localhost:5432/postgres
     strategy:
       fail-fast: false
       matrix:
@@ -59,8 +75,13 @@ jobs:
       - name: ruff (syntax errors and pyflakes; the rule set lives in pyproject.toml)
         run: uvx "ruff@${RUFF_VERSION}" check apps/api --output-format=github
 
-      - name: Tests (the hermetic suite; live tests skip without RAG_LIVE and friends)
+      - name: Tests on Postgres (the hermetic suite; live tests skip without RAG_LIVE and friends)
         run: uv run --frozen pytest -x -q -p no:cacheprovider --durations=15
+
+      - name: The store's tests on SQLite
+        env:
+          GRP_TEST_STORE_URL: ""
+        run: uv run --frozen pytest -x -q -p no:cacheprovider apps/api/tests/test_store_contract.py apps/api/tests/test_store_errors.py
 
       - name: ruff format, measured (advisory until the baseline reformat lands)
         if: matrix.python == '3.12'
