@@ -141,7 +141,7 @@ apps/
 │   ├── src/app/
 │   │   ├── main.py           app factory: /mcp, /api and the web build on one origin
 │   │   ├── mcp/              MCP server and tools; assemble; budgets
-│   │   ├── store/            packs, receipts, contributions and jobs; db.py is the SQLite adapter
+│   │   ├── store/            packs, receipts, contributions and jobs; db.py has the Postgres and SQLite adapters
 │   │   ├── gate/             the answer gate every pack goes through: the check (grounded.py), verify,
 │   │   │                     publish, record
 │   │   ├── feeds/            live feeds: the entry point and adapters, climate indices, the ENSO forecast
@@ -173,7 +173,8 @@ cache/                        runtime state, not in git: rasters, vectors, corpo
 ```bash
 git clone git@github.com:SERVIR-AI/global-platform.git && cd global-platform
 uv sync                                    # backend (uv installs Python too)
-cp apps/api/.env.example apps/api/.env     # optional: LLM and embedding keys
+docker compose up -d db                    # Postgres for the store (compose.yaml)
+cp apps/api/.env.example apps/api/.env     # points the store at it; LLM and embedding keys optional
 uv run uvicorn app.main:app --reload --app-dir apps/api/src --port 8001
 ```
 
@@ -219,12 +220,13 @@ PYTHONPATH=apps/api/src uv run python -m app.packs.food_security.seed_corpus
 
 ```bash
 uv run pytest                                              # backend: stubs, no network (the suite turns OAuth off itself)
+GRP_TEST_STORE_URL= uv run pytest                          # the same on SQLite (.env.example points the suite at the compose Postgres)
 GRP_RUN_SLOW=1 uv run pytest                               # + slow real-data and Drive tests
 cd apps/web && npm test && npm run lint && npm run build   # frontend: unit tests (vitest), lint, type-check and build
 ```
 
 Every pull request, and every push to `main` or a `sprint/*` branch, runs the same gate on
-GitHub Actions (`.github/workflows/ci.yml`): ruff and the suite on Python 3.12 and 3.11,
+GitHub Actions (`.github/workflows/ci.yml`): ruff and the suite on Postgres with Python 3.12 and 3.11,
 the web gate on Node 22, hygiene checks (product name, no runtime data in git, file size,
 actionlint) and an amd64 image build. A push also publishes the image to
 `ghcr.io/servir-ai/global-platform` by digest with signed provenance, then boots it and
@@ -243,9 +245,9 @@ checks that `/api/health` reports the commit. Dependabot bumps dependencies week
   boot unless OAuth is configured (or `GRP_ALLOW_ANONYMOUS=1`) and receipts are
   replicated (or `GRP_ALLOW_EPHEMERAL_RECEIPTS=1`).
 - **VM:** run the same app under uvicorn behind a TLS-terminating proxy; no deploy script
-  ships for this yet. Receipts, packs and contribution records live in `cache/mcp/grp.db`,
-  and approved contributions also write `conf/*.contrib.yml` and data under `cache/`, so
-  back up all three.
+  ships for this yet. Receipts, packs and contribution records live in the database
+  `GRP_STORE_URL` names (`cache/mcp/grp.db` when it is empty), and approved contributions
+  also write `conf/*.contrib.yml` and data under `cache/`, so back up all three.
 
 ## Access & authentication
 

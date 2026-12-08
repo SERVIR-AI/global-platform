@@ -95,6 +95,7 @@ From the repo root:
 
 ```bash
 uv sync
+docker compose up -d db                  # Postgres for the store (compose.yaml)
 cp apps/api/.env.example apps/api/.env   # set DEFAULT_PROVIDER + the matching API key
 uv run uvicorn app.main:app --reload --app-dir apps/api/src --port 8001
 ```
