@@ -13,6 +13,7 @@ import numpy as np
 import os
 
 import pytest
+from dotenv import dotenv_values
 
 # OAuth must be OFF for the bulk of the suite: with GRP_OAUTH_ENABLED=1 (and a
 # client id) the app mounts the SessionGate and every gated /api call 401s. The
@@ -51,7 +52,10 @@ store._db_path = _suite_path
 # On Postgres the suite gets a database of its own on that server, dropped at the end, and each
 # store file a test points at (store._db_path) is a schema there, so a test that asks for an
 # empty store still gets one. Only the suite's own schema and the newest keep connections open.
-_TEST_SERVER = os.environ.get("GRP_TEST_STORE_URL", "")
+# The server is GRP_TEST_STORE_URL from the environment or, when that is not set, apps/api/.env.
+_TEST_SERVER = os.environ.get("GRP_TEST_STORE_URL",
+                              dotenv_values(Path(__file__).parents[1] / ".env").get("GRP_TEST_STORE_URL") or "")
+os.environ["GRP_TEST_STORE_URL"] = _TEST_SERVER
 if _TEST_SERVER:
     import psycopg
     from psycopg.conninfo import make_conninfo
