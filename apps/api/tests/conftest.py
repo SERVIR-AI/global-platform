@@ -52,9 +52,10 @@ store._db_path = _suite_path
 # On Postgres the suite gets a database of its own on that server, dropped at the end, and each
 # store file a test points at (store._db_path) is a schema there, so a test that asks for an
 # empty store still gets one. Only the suite's own schema and the newest keep connections open.
-# The server is GRP_TEST_STORE_URL from the environment or, when that is not set, apps/api/.env.
-_TEST_SERVER = os.environ.get("GRP_TEST_STORE_URL",
-                              dotenv_values(Path(__file__).parents[1] / ".env").get("GRP_TEST_STORE_URL") or "")
+# The server is GRP_TEST_STORE_URL from the environment, then from apps/api/.env, and when it is
+# set in neither, the compose.yaml Postgres. Set it empty to run the suite on SQLite.
+_TEST_SERVER = os.environ.get("GRP_TEST_STORE_URL", dotenv_values(Path(__file__).parents[1] / ".env").get(
+    "GRP_TEST_STORE_URL", "postgresql://grp:grp@localhost:5432/grp")) or ""
 os.environ["GRP_TEST_STORE_URL"] = _TEST_SERVER
 if _TEST_SERVER:
     import psycopg
@@ -62,9 +63,15 @@ if _TEST_SERVER:
     from app.store import db as store_db
 
     _SUITE_DB = f"grp_suite_{os.getpid()}"
-    with psycopg.connect(_TEST_SERVER, autocommit=True) as _con:
-        _con.execute(f'DROP DATABASE IF EXISTS "{_SUITE_DB}"')
-        _con.execute(f'CREATE DATABASE "{_SUITE_DB}"')
+    try:
+        with psycopg.connect(_TEST_SERVER, autocommit=True, connect_timeout=5) as _con:
+            _con.execute(f'DROP DATABASE IF EXISTS "{_SUITE_DB}"')
+            _con.execute(f'CREATE DATABASE "{_SUITE_DB}"')
+    except psycopg.OperationalError as exc:
+        raise pytest.UsageError(
+            "the suite runs on Postgres and the server GRP_TEST_STORE_URL names does not answer: start "
+            f"it with `docker compose up -d db`, or set GRP_TEST_STORE_URL= (empty) to run on SQLite.\n{exc}"
+        ) from None
     _SUITE_URL = make_conninfo(_TEST_SERVER, dbname=_SUITE_DB)
     _schemas: dict[Path, store_db.Postgres] = {}
     _making = threading.Lock()

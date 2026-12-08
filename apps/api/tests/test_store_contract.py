@@ -158,10 +158,24 @@ def test_sqlite_runs_in_wal_mode(fresh, tmp_path):
 
 
 def test_migrations_are_applied_once_and_recorded(fresh):
-    adapter = store._db()
+    adapter, ran = store._db(), []
+
+    class Recording:
+        def __init__(self, tx):
+            self.tx = tx
+
+        def run(self, sql, args=()):
+            ran.append(sql)
+            return self.tx.run(sql, args)
+
+        def rowcount(self, sql, args=()):
+            ran.append(sql)
+            return self.tx.rowcount(sql, args)
     with adapter.transaction("schema") as tx:                      # what the next start does
-        db._migrate(tx, db.read_migrations(store.MIGRATIONS / adapter.engine))
+        db._migrate(Recording(tx), db.read_migrations(store.MIGRATIONS / adapter.engine),
+                    adapter.has_migrations)
     assert adapter.run("SELECT version, name FROM schema_migrations") == [(1, "0001_tables")]
+    assert ran and not [s for s in ran if s.split()[0].upper() in ("CREATE", "ALTER", "DROP", "INSERT")]
 
 
 @sqlite_only
@@ -288,3 +302,22 @@ def test_a_starting_process_waits_while_another_applies_the_migrations(fresh, mo
     finally:
         release.set()
         other.join()
+
+
+def test_a_database_that_stops_answering_is_an_error_and_a_full_pool_is_busy(monkeypatch):
+    adapter = db.Postgres("postgresql://grp@127.0.0.1:1/grp", store.MIGRATIONS / "postgres")
+
+    class FullPool:
+        def connection(self):
+            raise db.PoolTimeout("couldn't get a connection after 5.00 sec")
+    monkeypatch.setattr(adapter, "_open", lambda: FullPool())
+
+    def refused(*args, **kwargs):
+        raise db.psycopg.OperationalError("connection refused")
+    monkeypatch.setattr(db.psycopg, "connect", refused)
+    with pytest.raises(store.StoreError) as raised:
+        adapter.run("SELECT 1")
+    assert not isinstance(raised.value, store.StoreBusy)
+    monkeypatch.setattr(db.psycopg, "connect", lambda *args, **kwargs: SimpleNamespace(close=lambda: None))
+    with pytest.raises(store.StoreBusy):
+        adapter.run("SELECT 1")
