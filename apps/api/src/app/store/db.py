@@ -47,7 +47,8 @@ class Adapter(Tx, Protocol):
 
 def read_migrations(folder: Path) -> list[tuple[int, str, list[str]]]:
     """The numbered migrations in `folder`, oldest first: (version, name, statements). A file is
-    NNNN_name.sql; comments start with --, and each statement ends with a semicolon."""
+    NNNN_name.sql; comments start with --, and each statement ends with a semicolon, so neither
+    may appear inside a statement."""
     steps = []
     for f in sorted(folder.glob("[0-9]*.sql")):
         text = "\n".join(line.split("--", 1)[0] for line in f.read_text(encoding="utf-8").splitlines())
@@ -56,11 +57,13 @@ def read_migrations(folder: Path) -> list[tuple[int, str, list[str]]]:
     return steps
 
 
-def _migrate(tx: Tx, steps) -> None:
+def _migrate(tx: Tx, steps, has_table: str) -> None:
     """Apply the steps `schema_migrations` does not list yet, in order, in the caller's locked
-    transaction, so two processes starting at once apply each step once."""
-    tx.run("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, "
-           "name TEXT NOT NULL, applied_at TEXT NOT NULL)")
+    transaction, so two processes starting at once apply each step once. A start with nothing to
+    apply runs no DDL, so the server's database user needs no right to create tables."""
+    if not tx.run(has_table):
+        tx.run("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, "
+               "name TEXT NOT NULL, applied_at TEXT NOT NULL)")
     done = {row[0] for row in tx.run("SELECT version FROM schema_migrations")}
     for version, name, statements in steps:
         if version in done:
@@ -101,6 +104,7 @@ class Sqlite:
     first time this process opens it."""
 
     engine = "sqlite"
+    has_migrations = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'"
 
     def __init__(self, path: Callable[[], Path], migrations: Path):
         self._path, self._steps = path, read_migrations(migrations)
@@ -118,7 +122,7 @@ class Sqlite:
             con.isolation_level = None
             try:
                 con.execute("BEGIN IMMEDIATE")
-                _migrate(_SqliteTx(con), self._steps)
+                _migrate(_SqliteTx(con), self._steps, self.has_migrations)
                 con.execute("COMMIT")
             finally:
                 con.close()
@@ -169,14 +173,24 @@ _BUSY_SQLSTATES = {
 }
 
 
+def _mapped(exc: psycopg.Error) -> StoreError:
+    return (StoreBusy if exc.sqlstate in _BUSY_SQLSTATES else StoreError)(str(exc))
+
+
 @contextmanager
-def _postgres_errors() -> Iterator[None]:
+def _postgres_errors(url: str) -> Iterator[None]:
     try:
         yield
-    except PoolTimeout as exc:                  # no connection came free within BUSY_S
+    except PoolTimeout as exc:
+        # No connection came free within BUSY_S: busy if the database still answers a new
+        # connection, an error if it does not (down, moved, or the password changed).
+        try:
+            psycopg.connect(url, connect_timeout=2).close()
+        except psycopg.Error as down:
+            raise _mapped(down) from exc
         raise StoreBusy(str(exc)) from exc
     except psycopg.Error as exc:
-        raise (StoreBusy if exc.sqlstate in _BUSY_SQLSTATES else StoreError)(str(exc)) from exc
+        raise _mapped(exc) from exc
 
 
 @lru_cache(maxsize=512)
@@ -227,6 +241,8 @@ class Postgres:
     write lock, but per name, so one contributor's calls queue and others' do not."""
 
     engine = "postgres"
+    has_migrations = ("SELECT 1 FROM pg_catalog.pg_tables WHERE schemaname = current_schema() "
+                      "AND tablename = 'schema_migrations'")
 
     def __init__(self, url: str, migrations: Path):
         self._url, self._steps = url, read_migrations(migrations)
@@ -250,7 +266,7 @@ class Postgres:
                                          f"within {BUSY_S:g} s; the psycopg.pool warnings say why") from exc
                     with pool.connection() as con, con.transaction():
                         _lock(con, "schema", wait_s=MIGRATE_S)
-                        _migrate(_PostgresTx(con), self._steps)
+                        _migrate(_PostgresTx(con), self._steps, self.has_migrations)
                 except BaseException:
                     pool.close()
                     raise
@@ -266,19 +282,19 @@ class Postgres:
             pool.close()
 
     def run(self, sql: str, args: Sequence = ()) -> list[tuple]:
-        with _postgres_errors(), self._open().connection() as con:
+        with _postgres_errors(self._url), self._open().connection() as con:
             return _PostgresTx(con).run(sql, args)
 
     def rowcount(self, sql: str, args: Sequence = ()) -> int:
-        with _postgres_errors(), self._open().connection() as con:
+        with _postgres_errors(self._url), self._open().connection() as con:
             return _PostgresTx(con).rowcount(sql, args)
 
     @contextmanager
     def transaction(self, lock: str) -> Iterator[_PostgresTx]:
-        with _postgres_errors(), self._open().connection() as con, con.transaction():
+        with _postgres_errors(self._url), self._open().connection() as con, con.transaction():
             _lock(con, lock)
             yield _PostgresTx(con)
 
     def ensure_schema(self) -> None:
-        with _postgres_errors():
+        with _postgres_errors(self._url):
             self._open()

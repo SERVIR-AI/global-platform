@@ -219,8 +219,8 @@ PYTHONPATH=apps/api/src uv run python -m app.packs.food_security.seed_corpus
 ## Test
 
 ```bash
-uv run pytest                                              # backend: stubs, no network (the suite turns OAuth off itself)
-GRP_TEST_STORE_URL= uv run pytest                          # the same on SQLite (.env.example points the suite at the compose Postgres)
+uv run pytest                                              # backend: stubs, no network, on the compose Postgres (the suite turns OAuth off itself)
+GRP_TEST_STORE_URL= uv run pytest                          # the same on SQLite
 GRP_RUN_SLOW=1 uv run pytest                               # + slow real-data and Drive tests
 cd apps/web && npm test && npm run lint && npm run build   # frontend: unit tests (vitest), lint, type-check and build
 ```
