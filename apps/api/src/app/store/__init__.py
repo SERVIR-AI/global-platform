@@ -34,27 +34,9 @@ def _db_path() -> Path:
     return d / "grp.db"
 
 
-_SHAPES = {
-    **{t: "(id TEXT PRIMARY KEY, created_at TEXT NOT NULL, body TEXT NOT NULL)" for t in _TABLES},
-    # Contributions are the one MUTABLE row type (pending -> approved/rejected/
-    # withdrawn), so they get their own shape with the columns a review queue
-    # filters on; the full record still rides `body` like everything else.
-    "contributions": "(id TEXT PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, "
-                     "status TEXT NOT NULL, kind TEXT NOT NULL, contributor_id TEXT NOT NULL, "
-                     "body TEXT NOT NULL)",
-    # Who an account id is (contrib/people.py): kept for people who contribute, shown to reviewers.
-    "people": "(user_id TEXT PRIMARY KEY, email TEXT, name TEXT, source TEXT NOT NULL, "
-              "updated_at TEXT NOT NULL)",
-    # Submissions prepared in the background (contrib/jobs.py); times are epoch seconds.
-    "contribution_jobs": "(id TEXT PRIMARY KEY, "
-                         "owner_id TEXT NOT NULL, kind TEXT, lane TEXT NOT NULL, digest TEXT, "
-                         "state TEXT NOT NULL, step TEXT, created REAL NOT NULL, started REAL, "
-                         "finished REAL, beat REAL, instance TEXT, pid INTEGER, result TEXT)",
-    # The hourly cap's slots, one per submission in flight (contrib/staging.py `_caps`).
-    "contribution_slots": "(id TEXT PRIMARY KEY, contributor_id TEXT NOT NULL, at TEXT NOT NULL)",
-}
-SCHEMA = tuple(f"CREATE TABLE IF NOT EXISTS {t} {cols}" for t, cols in _SHAPES.items())
-_SQLITE = db.Sqlite(lambda: _db_path(), SCHEMA)
+MIGRATIONS = Path(__file__).parent / "migrations"
+_ALL_TABLES = (*_TABLES, "contributions", "people", "contribution_jobs", "contribution_slots")
+_SQLITE = db.Sqlite(lambda: _db_path(), MIGRATIONS / "sqlite")
 
 
 def _db() -> db.Adapter:
@@ -62,14 +44,14 @@ def _db() -> db.Adapter:
 
 
 def init() -> None:
-    """Create the file + schema before serving, so a replicator has a WAL to
-    follow from boot rather than from the first receipt."""
+    """Apply the migrations the database lacks, before serving. The SQLite file is made here
+    too, so a replicator has a WAL to follow from boot."""
     _db().ensure_schema()
 
 
 def counts() -> dict[str, int]:
     """Rows in each table."""
-    return {t: int(_db().run(f"SELECT COUNT(*) FROM {t}")[0][0]) for t in _SHAPES}
+    return {t: int(_db().run(f"SELECT COUNT(*) FROM {t}")[0][0]) for t in _ALL_TABLES}
 
 
 def _save(table: str, obj: dict, id_field: str) -> str:
