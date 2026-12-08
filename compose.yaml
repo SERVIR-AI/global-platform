@@ -1,0 +1,17 @@
+# Postgres for local development: the database the server's store and the test suite run on.
+#   docker compose up -d db
+# then GRP_STORE_URL in apps/api/.env, and GRP_TEST_STORE_URL for a test run (see the README).
+services:
+  db:
+    image: postgres:17.12@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+    environment:
+      POSTGRES_USER: grp
+      POSTGRES_PASSWORD: grp
+      POSTGRES_DB: grp
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - store:/var/lib/postgresql/data
+
+volumes:
+  store:
