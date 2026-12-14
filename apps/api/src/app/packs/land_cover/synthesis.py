@@ -1666,7 +1666,7 @@ def synthesize(question: str, provider: str | None = None, model: str | None = N
     import json as _json
 
     from ...config import get_settings
-    from ..food_security import synthesis as fs
+    from ..common import declined_brief, numbered_evidence, sources_list
     from ...gate import grounded
     from ...llm import build_client, default_model, token_counts
     from ...mcp import packs as mcp_packs
@@ -1687,16 +1687,16 @@ def synthesize(question: str, provider: str | None = None, model: str | None = N
     msg = resp.choices[0].message
     if not msg.tool_calls:
         trace.append("parse -> out of scope (no tool call)")
-        return fs._declined(msg.content or "This question is outside the land-cover "
-                            "brief's scope.", trace=trace, usage=usage) | base
+        return declined_brief(msg.content or "This question is outside the land-cover "
+                              "brief's scope.", trace=trace, usage=usage) | base
     try:
         args = _json.loads(msg.tool_calls[0].function.arguments)
         if not isinstance(args, dict):
             raise ValueError("tool arguments are not an object")
     except (ValueError, TypeError) as exc:
         trace.append(f"parse -> malformed tool arguments ({exc})")
-        return fs._declined("The question could not be parsed reliably — please "
-                            "rephrase it.", trace=trace, usage=usage) | base
+        return declined_brief("The question could not be parsed reliably — please "
+                              "rephrase it.", trace=trace, usage=usage) | base
     target = {"place": str(args.get("place") or "").strip(), "year": args.get("year")}
     if args.get("year_to"):
         target["year_to"] = args["year_to"]
@@ -1714,9 +1714,9 @@ def synthesize(question: str, provider: str | None = None, model: str | None = N
     try:
         citations, gaps, stats = gather_land_cover_evidence(target, focus, trace, {})
     except ValueError as exc:
-        return fs._declined(str(exc), trace=trace, usage=usage) | base
+        return declined_brief(str(exc), trace=trace, usage=usage) | base
     except (OSError, RuntimeError) as exc:
-        return fs._declined(
+        return declined_brief(
             f"evidence gathering failed: {type(exc).__name__}: {exc}. This is an "
             "upstream/infrastructure failure, not a coverage gap — retrying later "
             "may succeed.", trace=trace, usage=usage) | base
@@ -1725,7 +1725,7 @@ def synthesize(question: str, provider: str | None = None, model: str | None = N
     system = _SYNTH_SYSTEM_TMPL.format(sections="\n".join(SECTIONS))
     user_msg = (f"Question: {question}\nParsed target: {target}\n\n"
                 "Numbered evidence (the ONLY permissible sources):\n\n"
-                + fs._render_pack(citations))
+                + numbered_evidence(citations))
     messages = [{"role": "system", "content": system},
                 {"role": "user", "content": user_msg}]
     check = None
@@ -1738,15 +1738,15 @@ def synthesize(question: str, provider: str | None = None, model: str | None = N
                          "the draft is incomplete, not ungrounded")
         if draft.startswith("DECLINE:"):
             trace.append(f"synthesis attempt {attempt} -> model declined")
-            return fs._declined(draft, trace=trace, usage=usage,
-                                citations=citations, stats=stats) | base
+            return declined_brief(draft, trace=trace, usage=usage,
+                                  citations=citations, stats=stats) | base
         check = grounded.check_grounded(draft, citations, sections=SECTIONS)
         check["attempts"] = attempt
         trace.append(f"groundedness attempt {attempt} -> "
                      + ("PASS" if check["passed"]
                         else "FAIL: " + "; ".join(check["failures"])))
         if check["passed"]:
-            brief = draft + "\n\n## Sources\n" + fs._sources_md(citations)
+            brief = draft + "\n\n## Sources\n" + sources_list(citations)
             return {"declined": False, "brief": brief, "citations": citations,
                     "parsed": target, "target": target, "evidence": stats,
                     "gaps": gaps, "grounded": check, "trace": trace,
@@ -1756,7 +1756,7 @@ def synthesize(question: str, provider: str | None = None, model: str | None = N
                       "Your draft failed the groundedness check — "
                       + "; ".join(check["failures"])
                       + ". Rewrite following the rules exactly."}]
-    return fs._declined(
+    return declined_brief(
         "The draft could not be grounded in the evidence after a retry — refusing "
         "to ship an uncited brief.", trace=trace, usage=usage, citations=citations,
         check=check, stats=stats) | base

@@ -5,8 +5,13 @@ and compose.run hardcoded FS SECTIONS into every persisted pack, so a second
 domain's receipts would have carried the wrong output contract.
 """
 
+import ast
+import importlib.util
+from pathlib import Path
+
 import pytest
 
+import app.packs
 from app.mcp import compose, registry
 from app import store
 from app.packs.risk import synthesis as risk_synthesis
@@ -23,6 +28,25 @@ def _fake_out(**over):
          "required_sections": list(risk_synthesis.SECTIONS), "pack": "risk"}
     d.update(over)
     return d
+
+
+def test_no_pack_imports_another(log):
+    """What two packs share is in packs/common.py; a pack that reads another breaks with it."""
+    root = Path(app.packs.__file__).parent
+    names = [d.name for d in sorted(root.iterdir()) if (d / "__init__.py").exists()]
+    found = []
+    for name in names:
+        for path in sorted((root / name).rglob("*.py")):
+            package = ".".join(("app.packs", *path.relative_to(root).parent.parts))
+            for node in ast.walk(ast.parse(path.read_text())):
+                read = [a.name for a in node.names] if isinstance(node, (ast.Import, ast.ImportFrom)) else []
+                if isinstance(node, ast.ImportFrom):
+                    base = importlib.util.resolve_name("." * node.level + (node.module or ""), package)
+                    read = [f"{base}.{n}" for n in read]
+                found += [f"{name}/{path.name}:{node.lineno} {r}" for r in read for other in names
+                          if other != name and f"{r}.".startswith(f"app.packs.{other}.")]
+    log("OUTPUT", f"{names}: {found}")
+    assert len(names) >= 3 and found == []
 
 
 def test_both_compositions_have_row_and_runner(log):

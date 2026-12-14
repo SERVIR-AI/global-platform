@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from app.config import get_settings
 from app.feeds import feeds
+from app.packs import common
 from app.packs.food_security import cropmonitor, synthesis
 from app.mcp import registry
 from app.main import app
@@ -171,7 +172,7 @@ def test_grounded_brief_ships_with_sources_and_receipts(brief_env):
 def test_render_pack_numbering_matches_citations(brief_env):
     brief_env([])
     citations, _, _ = synthesis.gather_evidence(PARSED, trace=[])
-    pack = synthesis._render_pack(citations)
+    pack = common.numbered_evidence(citations)
     for c in citations:
         assert f"[{c['n']}] {c['source']}" in pack
 
