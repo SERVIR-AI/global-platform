@@ -33,6 +33,11 @@ def _fs_sections() -> list[str]:
     return list(synthesis.SECTIONS)
 
 
+def _fs_unacknowledged_gaps(draft: str, gaps: list | None) -> list[str]:
+    from ..packs.food_security import synthesis
+    return synthesis.unacknowledged_gaps(draft, gaps)
+
+
 def _gather_risk(target: dict, focus: str, trace: list,
                  extras: dict) -> tuple[list, list, dict]:
     from ..packs.risk import synthesis as risk_synthesis
@@ -751,6 +756,8 @@ def _risk_manifest() -> dict:
 # downstream consumer (record, publish, embeds) reads instead of country/crop.
 # `choices` {key: callable -> [{value, product, names, words, countries, years, bbox, values}]}:
 # a key's values as data, each with the words a question names it by (start_here routes on them).
+# `unacknowledged_gaps` (draft, gaps) -> [sentence]: the declared gaps a draft writes past, told by
+# the pack that words them; the gate warns with each and never blocks on one. Optional.
 PACKS: dict[str, dict] = {
     "food-security": {
         "display_name": "Food Security Platform",
@@ -759,6 +766,7 @@ PACKS: dict[str, dict] = {
         "target_doc": {"country": "country name", "crop": "crop name"},
         "gather": _gather_food_security,
         "sections": _fs_sections,
+        "unacknowledged_gaps": _fs_unacknowledged_gaps,
         "corpus": "food-security",
         "cites_sources": ("feeds", "tables"),
         "summary": lambda: _fs_summary(),
