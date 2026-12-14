@@ -147,7 +147,7 @@ apps/
 │   │   ├── feeds/            live feeds: the entry point and adapters, climate indices, the ENSO forecast
 │   │   ├── ui/               the design language, the MCP Apps views and the Figma tokens
 │   │   ├── contrib/          contribution gate: kinds, fetch policy, preparation ops, methods, jobs
-│   │   ├── packs/            the domain packs
+│   │   ├── packs/            the domain packs, and what they share (common.py)
 │   │   │   ├── food_security/  food-security pack: gatherer, crop calendar, Crop Monitor, REST routes
 │   │   │   ├── land_cover/   land-cover pack: gatherer in synthesis.py
 │   │   │   ├── risk/         risk pack: gatherer in synthesis.py

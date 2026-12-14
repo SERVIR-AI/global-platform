@@ -462,6 +462,7 @@ def gather_risk_evidence(target: dict, focus: str, trace: list,
         trace.append(f"documents[{len(doc_hits)}] cited")
 
     # --- feeds bound to this pack --------------------------------------------
+    from ..common import is_time_series
     for ds, spec, res in _pack_feeds(place, trace, gaps, hazard=hz, country=aoi.get("country"),
                                      bounds=_aoi_bounds(aoi)):
         records = res.get("records") or []
@@ -475,7 +476,7 @@ def gather_risk_evidence(target: dict, focus: str, trace: list,
         # table carries as_of 2026-09 for the entire table — one row per crop class,
         # no time dimension — so a vintage alone must not promote it to a series.
         # The test is whether the RECORDS themselves carry the timestamp field.
-        per_row_time, _af = _is_time_series(spec, records)
+        per_row_time, _af = is_time_series(spec, records)
         as_of = _readable_as_of(res.get("as_of")) if per_row_time else None
         if as_of:
             last = records[-1] if records else {}
@@ -962,27 +963,6 @@ def gather_risk_evidence(target: dict, focus: str, trace: list,
     return citations, gaps, stats
 
 
-def _is_time_series(spec: dict, records: list) -> tuple[bool, str | None]:
-    """Does this source have a latest reading, or is it a lookup table?
-
-    Three ways a row can be timestamped, and all three count: the NOAA series
-    adapter is a time series by construction (one row per year-month); a feed can
-    declare an `as_of_field`; or the records can simply carry year/month columns.
-    Testing only for a declared field mislabelled the SOI and Nino 1+2 indices —
-    real monthly series — as lookup tables, which is the same wrong-shape error in
-    the opposite direction.
-    """
-    if spec.get("adapter") == "generic_table":
-        return True, None
-    af = ((spec.get("fetch") or {}).get("as_of_field") or spec.get("as_of_field"))
-    if af and any(r.get(af) is not None for r in records):
-        return True, af
-    keys = set().union(*(set(r) for r in records)) if records else set()
-    if {"year"} & keys or {"date"} & keys or {"month"} & keys and {"year"} & keys:
-        return True, None
-    return False, None
-
-
 def _readable_as_of(value):
     """A timestamp a person can read. Epoch milliseconds in a brief is not one."""
     if isinstance(value, (int, float)) or (isinstance(value, str) and value.isdigit()):
@@ -1182,7 +1162,7 @@ def synthesize(question: str, provider: str | None = None,
     synthesize-shaped dict compose.run persists, plus required_sections/pack/
     target so the generic persistence stops assuming food-security."""
     from ...config import get_settings
-    from ..food_security import synthesis as fs
+    from ..common import declined_brief, numbered_evidence, sources_list
     from ...gate import grounded
     from ...llm import build_client, default_model, token_counts
     from ...mcp import packs as mcp_packs
@@ -1203,8 +1183,8 @@ def synthesize(question: str, provider: str | None = None,
     msg = resp.choices[0].message
     if not msg.tool_calls:
         trace.append("parse -> out of scope (no tool call)")
-        return fs._declined(msg.content or "This question is outside the risk "
-                            "brief's scope.", trace=trace, usage=usage) | base
+        return declined_brief(msg.content or "This question is outside the risk "
+                              "brief's scope.", trace=trace, usage=usage) | base
     import json
     try:
         args = json.loads(msg.tool_calls[0].function.arguments)
@@ -1212,8 +1192,8 @@ def synthesize(question: str, provider: str | None = None,
             raise ValueError("tool arguments are not an object")
     except (ValueError, TypeError) as exc:
         trace.append(f"parse -> malformed tool arguments ({exc})")
-        return fs._declined("The question could not be parsed reliably — please "
-                            "rephrase it.", trace=trace, usage=usage) | base
+        return declined_brief("The question could not be parsed reliably — please "
+                              "rephrase it.", trace=trace, usage=usage) | base
     target = {"place": (args.get("place") or "").strip(),
               "hazard": (args.get("hazard") or "").strip()}
     focus = (args.get("focus") or question).strip()
@@ -1223,12 +1203,12 @@ def synthesize(question: str, provider: str | None = None,
         citations, gaps, stats = gather_risk_evidence(
             target, focus, trace, {"min_severity": args.get("min_severity")})
     except ValueError as exc:
-        return fs._declined(str(exc), trace=trace, usage=usage) | base
+        return declined_brief(str(exc), trace=trace, usage=usage) | base
     except (OSError, RuntimeError) as exc:
         # Same contract as assemble_pack for the identical gather: upstream
         # infrastructure failing (geocoder down, Overpass mirrors exhausted,
         # raster unreadable) is a GOVERNED decline, never a raw tool error.
-        return fs._declined(
+        return declined_brief(
             f"evidence gathering failed: {type(exc).__name__}: {exc}. This is an "
             "upstream/infrastructure failure, not a coverage gap — retrying later "
             "may succeed.", trace=trace, usage=usage) | base
@@ -1238,7 +1218,7 @@ def synthesize(question: str, provider: str | None = None,
     user_msg = (f"Question: {question}\n"
                 f"Parsed target: place={target['place']}, hazard={target['hazard']}\n\n"
                 "Numbered evidence (the ONLY permissible sources):\n\n"
-                + fs._render_pack(citations))
+                + numbered_evidence(citations))
     messages = [{"role": "system", "content": system},
                 {"role": "user", "content": user_msg}]
     check = None
@@ -1252,15 +1232,15 @@ def synthesize(question: str, provider: str | None = None,
                          "the draft is incomplete, not ungrounded")
         if draft.startswith("DECLINE:"):
             trace.append(f"synthesis attempt {attempt} -> model declined")
-            return fs._declined(draft, trace=trace, usage=usage,
-                                citations=citations, stats=stats) | base
+            return declined_brief(draft, trace=trace, usage=usage,
+                                  citations=citations, stats=stats) | base
         check = grounded.check_grounded(draft, citations, sections=SECTIONS)
         check["attempts"] = attempt
         trace.append(f"groundedness attempt {attempt} -> "
                      + ("PASS" if check["passed"]
                         else "FAIL: " + "; ".join(check["failures"])))
         if check["passed"]:
-            brief = draft + "\n\n## Sources\n" + fs._sources_md(citations)
+            brief = draft + "\n\n## Sources\n" + sources_list(citations)
             return {"declined": False, "brief": brief, "citations": citations,
                     "parsed": target, "target": target, "evidence": stats,
                     "gaps": gaps, "grounded": check, "trace": trace,
@@ -1270,7 +1250,7 @@ def synthesize(question: str, provider: str | None = None,
                       "Your draft failed the groundedness check — "
                       + "; ".join(check["failures"])
                       + ". Rewrite following the rules exactly."}]
-    return fs._declined(
+    return declined_brief(
         "The draft could not be grounded in the evidence after a retry — refusing "
         "to ship an uncited brief.", trace=trace, usage=usage, citations=citations,
         check=check, stats=stats) | base

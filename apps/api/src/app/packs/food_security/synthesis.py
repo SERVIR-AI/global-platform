@@ -15,7 +15,8 @@ from datetime import datetime, timezone
 from ...config import get_settings
 from ...gate import grounded
 from ...llm import build_client, default_model, token_counts
-from ...rag.store import Corpus, source_block
+from ...rag.store import Corpus
+from ..common import declined_brief, is_time_series, numbered_evidence, sources_list
 from . import calendar as crop_calendar
 from . import cropmonitor
 
@@ -334,8 +335,7 @@ def _pack_bound_sources(trace, gaps, country=None):
                         f"{res.get('note', 'no reason given')}")
             continue
         spec, records = rows[ds], (res.get("records") or [])
-        from ..risk.synthesis import _is_time_series
-        per_row_time, _af = _is_time_series(spec, records)
+        per_row_time, _af = is_time_series(spec, records)
         if per_row_time and records:
             last = records[-1]
             body = (f"{spec.get('title', ds)} ({ds}), latest reading as of "
@@ -585,47 +585,6 @@ def gather_evidence(parsed, trace, calendar_override=None, calendar_target=(None
     return citations, gaps, stats
 
 
-def _render_pack(citations):
-    """The numbered evidence block: documents via the source_block seam (E3),
-    the conditions feed in the same shape."""
-    def _text(c):
-        t = (f"[temporal={c['temporal']}] {c['text']}"
-             if c.get("temporal") else c["text"])
-        # contributor guidance rides WITH the evidence, where the drafter reads it
-        if c.get("usage_notes"):
-            t = f"[contributor guidance: {c['usage_notes']}] {t}"
-        return t
-    doc_like = [{"metadata": {k: c.get(k) for k in
-                              ("source", "title", "pub_date", "validation", "url")},
-                 "text": _text(c)}
-                for c in citations]
-    return source_block(doc_like)
-
-
-def _sources_md(citations):
-    lines = []
-    for c in citations:
-        bits = [str(c.get("source") or "unknown source")]
-        bits += [str(c[k]) for k in ("title", "pub_date") if c.get(k)]
-        if c.get("validation"):
-            bits.append(f"validation: {c['validation']}")
-        line = f"[{c['n']}] " + " — ".join(bits)
-        if c.get("url"):
-            line += f"\n    source: {c['url']}"
-        if c.get("archived_copy"):
-            line += f"\n    archived: {c['archived_copy']}"
-        if c.get("query"):
-            line += f"\n    query: {c['query']}"
-        lines.append(line)
-    return "\n".join(lines)
-
-
-def _declined(reason, *, trace, usage, citations=None, check=None, stats=None):
-    return {"declined": True, "brief": None, "decline_reason": reason,
-            "citations": citations or [], "evidence": stats or {},
-            "grounded": check, "trace": trace, "usage": usage}
-
-
 def synthesize(question, provider=None, model=None, calendar=None,
                calendar_target=(None, None)):
     """The full pipeline. Returns a dict the route serves as-is."""
@@ -637,7 +596,7 @@ def synthesize(question, provider=None, model=None, calendar=None,
 
     parsed, decline = _parse(client, model, question, trace, usage)
     if decline:
-        return _declined(decline, trace=trace, usage=usage) | {
+        return declined_brief(decline, trace=trace, usage=usage) | {
             "provider": provider, "model": model}
 
     citations, gaps, stats = gather_evidence(parsed, trace, calendar_override=calendar,
@@ -649,7 +608,7 @@ def synthesize(question, provider=None, model=None, calendar=None,
     # index alone, which is exactly the inference the use case forbids in Phase 1.
     if not _has_evidence(citations, parsed.get("country")):
         trace.append("evidence -> empty; declining without a synthesis call")
-        return _declined(
+        return declined_brief(
             "No evidence available: " + "; ".join(gaps), trace=trace, usage=usage,
             stats=stats) | {"provider": provider, "model": model}
 
@@ -669,7 +628,7 @@ def synthesize(question, provider=None, model=None, calendar=None,
         "Known gaps (must appear in What's missing, citing the declared-gaps "
         "evidence entry): "
         + ("; ".join(gaps) if gaps else "none identified") + "\n\n"
-        "Numbered evidence (the ONLY permissible sources):\n\n" + _render_pack(citations))
+        "Numbered evidence (the ONLY permissible sources):\n\n" + numbered_evidence(citations))
 
     messages = [{"role": "system", "content": _SYNTH_SYSTEM},
                 {"role": "user", "content": user_msg}]
@@ -689,14 +648,14 @@ def synthesize(question, provider=None, model=None, calendar=None,
                          "the draft is incomplete, not ungrounded")
         if draft.startswith("DECLINE:"):
             trace.append(f"synthesis attempt {attempt} -> model declined")
-            return _declined(draft, trace=trace, usage=usage, citations=citations,
+            return declined_brief(draft, trace=trace, usage=usage, citations=citations,
                              stats=stats) | {"provider": provider, "model": model}
         check = grounded.check_grounded(draft, citations, SECTIONS)
         check["attempts"] = attempt
         trace.append(f"groundedness attempt {attempt} -> "
                      + ("PASS" if check["passed"] else "FAIL: " + "; ".join(check["failures"])))
         if check["passed"]:
-            brief = draft + "\n\n## Sources\n" + _sources_md(citations)
+            brief = draft + "\n\n## Sources\n" + sources_list(citations)
             return {"declined": False, "brief": brief, "citations": citations,
                     "parsed": parsed, "evidence": stats, "gaps": gaps, "grounded": check,
                     "provider": provider, "model": model, "trace": trace, "usage": usage}
@@ -705,7 +664,7 @@ def synthesize(question, provider=None, model=None, calendar=None,
                       "Your draft failed the groundedness check — "
                       + "; ".join(check["failures"])
                       + ". Rewrite following the rules exactly."}]
-    return _declined(
+    return declined_brief(
         "The draft could not be grounded in the evidence after a retry — refusing to "
         "ship an uncited brief.", trace=trace, usage=usage, citations=citations,
         check=check, stats=stats) | {"provider": provider, "model": model}

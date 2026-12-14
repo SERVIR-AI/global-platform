@@ -4,7 +4,7 @@
 import pytest
 
 from app.contrib import feedspecs, notes, rasters, sources, tables
-from app.packs.food_security import synthesis as fs
+from app.packs import common
 from app.mcp import assemble, packs
 
 
@@ -50,7 +50,7 @@ def test_guidance_reaches_the_drafting_model(log):
     """The FS evidence block shows the guidance WITH the evidence text."""
     c = {"kind": "document", "source": "s", "title": "t", "text": "Rain fell.",
          "temporal": "forecast", "usage_notes": NOTE}
-    block = fs._render_pack([c])
+    block = common.numbered_evidence([c])
     log("OUTPUT", block[:120])
     assert "contributor guidance: Station under-reads" in block
 
