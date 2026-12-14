@@ -4,13 +4,15 @@ import re
 import unicodedata
 
 
-def name_key(text, *, split_apostrophes: bool = False) -> str:
+# Every mark people and keyboards write for an apostrophe.
+_APOSTROPHE = re.compile("['’‘ʼ＇`´′]")
+
+
+def name_key(text) -> str:
     """A name as compared: case, accents and punctuation ignored, a hyphen the same as
     a space — 'Térraba-Sierpe', 'terraba sierpe' and 'TERRABA SIERPE.' are one key.
-    An apostrophe is dropped ("Cox's" -> 'coxs') or, with split_apostrophes, a space
-    ('cox s')."""
-    t = unicodedata.normalize("NFKD", str(text if text is not None else ""))
+    An apostrophe is dropped, not a space: "Cox's" and 'Coxs' are one key."""
+    t = _APOSTROPHE.sub("", str(text if text is not None else ""))
+    t = unicodedata.normalize("NFKD", t)
     t = "".join(ch for ch in t if not unicodedata.combining(ch)).casefold()
-    if not split_apostrophes:
-        t = re.sub(r"['’`]", "", t)
     return " ".join(re.sub(r"[\W_]+", " ", t).split())

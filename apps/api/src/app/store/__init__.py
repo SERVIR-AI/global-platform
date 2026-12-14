@@ -168,10 +168,10 @@ def latest_receipt_id(pack: str | None = None) -> str | None:
 def list_receipts(place: str | None = None, pack: str | None = None, limit: int = 20) -> list[dict]:
     """Receipts already minted for an area, newest first — what a living page shows
     instead of computing anything: the question, the pack, the target and whether it
-    passed. `place` matches the target's place by name (case and accents ignored);
+    passed. `place` matches the target's place by name (name_key's rule);
     `pack` narrows to one domain pack. Previews (a pack citing a staged contribution)
     are never listed, the same rule as a direct load."""
-    want = name_key(place, split_apostrophes=True) if place else None
+    want = name_key(place) if place else None
     rows = _db().run("SELECT id, created_at, body FROM receipts ORDER BY created_at DESC LIMIT 500")
     out = []
     for ident, created, body in rows:
@@ -181,7 +181,7 @@ def list_receipts(place: str | None = None, pack: str | None = None, limit: int 
         if pack is not None and rec.get("pack") != pack:
             continue
         target = rec.get("target") or {}
-        if want is not None and name_key(target.get("place"), split_apostrophes=True) != want:
+        if want is not None and name_key(target.get("place")) != want:
             continue
         out.append({"receipt_id": ident, "question": rec.get("question"), "pack": rec.get("pack"),
                     "target": target, "passed": rec.get("passed"),
