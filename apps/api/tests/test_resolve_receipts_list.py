@@ -35,6 +35,14 @@ def test_receipts_for_an_area_match_the_name_loosely_and_never_list_previews(db)
     assert len(store.list_receipts(limit=1)) == 1
 
 
+@pytest.mark.parametrize("asked", [*(f"Cox{mark}s Bazar" for mark in "'’‘ʼ＇`´′"), "COXS BAZAR"])
+def test_an_apostrophe_is_ignored_however_it_is_typed(db, asked):
+    """The place resolver's rule, so a name it accepts finds that place's receipts."""
+    saved = {store.save_receipt({"pack": "risk", "target": {"place": place}})
+             for place in ("Cox's Bazar", "Cox’s Bazar", "Cox´s Bazar", "Coxs Bazar")}
+    assert {r["receipt_id"] for r in store.list_receipts(place=asked)} == saved
+
+
 def test_the_routes_serve_the_list_from_any_origin(db, monkeypatch):
     app = FastAPI()
     app.include_router(routes.router, prefix="/api")
