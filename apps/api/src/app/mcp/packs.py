@@ -923,6 +923,12 @@ def available() -> list[str]:
     return sorted(PACKS)
 
 
+def pack_row(pack: dict) -> dict:
+    """The registry row of a stored pack; {} when no registered pack has its name. One stored
+    without a name is food security's: the first packs, and those its composition stores."""
+    return PACKS.get(pack.get("pack") or "food-security") or {}
+
+
 def infer(pack: str | None, **params) -> str | None:
     """Which pack does this call want? Explicit `pack` wins; otherwise the pack
     whose target params were supplied. Ambiguous or empty -> None (decline)."""

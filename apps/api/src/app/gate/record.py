@@ -35,8 +35,7 @@ def gate_notes(checks: dict | None) -> dict:
 def _offered(pack: dict) -> tuple:
     """The receipt components the pack's row says its evidence fits (`components`, data)."""
     from ..mcp import packs
-    row = packs.PACKS.get(pack.get("pack") or "food-security") or {}   # no field: a legacy FS pack
-    return tuple(row.get("components") or ())
+    return tuple(packs.pack_row(pack).get("components") or ())
 
 
 def _verdict(pack: dict, rid: str) -> dict:

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import hashlib
 
-from ..packs.food_security import synthesis
 from ..mcp import loop, packs
 from .. import store
 from . import grounded
@@ -22,18 +21,15 @@ def groundedness(draft: str, pack_id: str) -> dict:
         return {"status": "declined",
                 "note": f"no evidence pack with id {pack_id!r} — call assemble_pack first",
                 "available_packs": packs.available()}
-    # Sections come from the PACK, not a food-security import — so a second domain
-    # pack is gated against ITS OWN contract, not this one's.
-    # ABSENT contract (legacy pack, pre-2026-08-27): those were all food-security
-    # by construction — gate against FS sections and SAY so; review found the
-    # falsy-collapse version reported required_sections=[] while blocking on the
-    # FS headers: contradictory guidance a drafter can loop on forever. An EMPTY
-    # contract is a storage bug: decline, never gate against another domain's
-    # headers.
+    # A draft is held to the sections stored with its pack, the ones its writer was given. A
+    # pack stored before packs carried them (2026-08-27) is held to its registry row's, which
+    # the reply lists. An EMPTY list is a storage bug: decline, never gate against another
+    # domain's headers.
+    row = packs.pack_row(pack)
     sections = pack.get("required_sections")
-    if sections is None:
-        sections = list(synthesis.SECTIONS)
-    elif not sections:
+    if sections is None and row:
+        sections = row["sections"]()
+    if not sections:
         return {"status": "declined",
                 "note": (f"pack {pack_id!r} carries an EMPTY required_sections — a "
                          "storage bug, not a gateable contract. Re-assemble the pack.")}
@@ -44,7 +40,7 @@ def groundedness(draft: str, pack_id: str) -> dict:
     # The pack's declared gaps go in too: it already announces when it holds no
     # document about the country or crop asked for, and nothing used to check that
     # the draft repeated it.
-    r = grounded.check_grounded(draft, citations, sections=sections,
+    r = grounded.check_grounded(draft, citations, sections,
                                 extra_evidence=pack.get("stats"),
                                 gaps=pack.get("gaps"))
     # Store the FULL verified text + its hash: a receipt that can't show what
