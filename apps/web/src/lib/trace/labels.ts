@@ -120,6 +120,7 @@ export const stepTitle = (step: TraceStep): string => {
  */
 export const MISSING = {
   noModelCall: 'No AI model was called in this step, so there is nothing to report here.',
+  noTokenCount: 'The model ran but did not report how many tokens it used.',
   noToolSelected: 'The model answered in its own words instead of selecting a tool.',
   notApplicable: 'This does not apply to this kind of step.',
   noneRecorded: 'Nothing was recorded for this step.',

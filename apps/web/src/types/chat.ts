@@ -22,6 +22,8 @@ export interface Usage {
   input_tokens: number | null;
   output_tokens: number | null;
   total_tokens: number | null;
+  /** Model calls that reported no count. Above 0, the totals are incomplete. */
+  calls_without_count: number;
 }
 
 /** One clickable option in the agent's exposure-vs-risk ask. */

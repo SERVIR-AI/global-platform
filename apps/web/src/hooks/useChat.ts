@@ -1,5 +1,6 @@
 import { ApiError, postChat, postFoodSecurityChat } from '@/lib/api';
 import { queryKeys } from '@/lib/queryKeys';
+import { type CallTokens, sumUsage } from '@/lib/usage';
 import { useChatStore } from '@/stores/ChatStore';
 import { toChatGeometry, useCustomGeometryStore } from '@/stores/CustomGeometryStore';
 import type { ChatProvider, ChatRequest, ChatResponse, HTTPValidationError } from '@/types/chat';
@@ -52,11 +53,8 @@ export const useChat = () => {
         calendar_country: adjust?.country ?? null,
         calendar_crop: adjust?.crop ?? null,
       });
-      // The brief endpoint returns usage as a per-call [{in, out}] list; fold it
-      // into the Usage shape the UI types expect.
-      const calls = (body.usage as unknown as { in: number; out: number }[] | undefined) ?? [];
-      const input = calls.reduce((a, u) => a + (u.in ?? 0), 0);
-      const output = calls.reduce((a, u) => a + (u.out ?? 0), 0);
+      // The brief endpoint returns usage as one entry per model call.
+      const calls = (body.usage as unknown as CallTokens[] | undefined) ?? [];
       return {
         id: globalThis.crypto?.randomUUID?.() ?? `fs-${Date.now()}`,
         thread_id: threadId,
@@ -68,7 +66,7 @@ export const useChat = () => {
         },
         created_at: new Date().toISOString(),
         ...body,
-        usage: { input_tokens: input, output_tokens: output, total_tokens: input + output },
+        usage: sumUsage(calls),
       } as ChatResponse;
     },
     // Echo the request into the store immediately; append the response on success.

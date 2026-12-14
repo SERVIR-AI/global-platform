@@ -10,6 +10,7 @@
 
 import type { Legend, LegendEntry } from '@/types/chat';
 import type { EnvelopeTokens, TraceEnvelope, TraceStep } from '@/types/trace';
+import { stepUsedModel } from './selectors';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -28,9 +29,9 @@ const isTraceStep = (value: unknown): value is TraceStep =>
 
 /**
  * Sum token counts the way `tracing.py:build_trace_envelope` does: include every step
- * that carries a tokens object, skip the ones whose `tokens` is null because no model
- * ran. Cost skips rather than coerces — if no step was priced the total is null, not a
- * $0.00 that reads like a measurement.
+ * that carries a tokens object, skip the ones whose `tokens` is null, and count those where
+ * a model ran. Cost skips rather than coerces — if no step was priced the total is null,
+ * not a $0.00 that reads like a measurement.
  */
 const sumTokens = (steps: TraceStep[]): EnvelopeTokens => {
   const carried = steps
@@ -44,6 +45,9 @@ const sumTokens = (steps: TraceStep[]): EnvelopeTokens => {
     out: carried.reduce((sum, t) => sum + (t.out || 0), 0),
     total: carried.reduce((sum, t) => sum + (t.total || 0), 0),
     cost: priced.length > 0 ? priced.reduce((sum, cost) => sum + cost, 0) : null,
+    calls_without_count: steps.filter(
+      (step) => stepUsedModel(step) && !('tokens' in step && isRecord(step.tokens)),
+    ).length,
   };
 };
 
@@ -93,6 +97,7 @@ export const parseEnvelope = (raw: unknown): TraceEnvelope | null => {
           out: Number(totals.out) || 0,
           total: Number(totals.total) || 0,
           cost: typeof totals.cost === 'number' ? totals.cost : null,
+          calls_without_count: Number(totals.calls_without_count) || 0,
         }
       : sumTokens(steps),
     legend: parseLegend(raw.legend),
