@@ -110,7 +110,7 @@ const filterGroups = (groups: TraceFieldGroup[], detail: FieldAudience): TraceFi
 // --- shared renderings ---
 
 /**
- * Token counts, but only when a model actually ran.
+ * Token counts, or why there are none: no model ran, or it reported no count.
  *
  * `usedModel` is passed in rather than inferred from the token counts: a real call that
  * returned nothing and a branch that made no call would both read as zero. `llm_provider`
@@ -118,9 +118,10 @@ const filterGroups = (groups: TraceFieldGroup[], detail: FieldAudience): TraceFi
  */
 const tokenFields = (tokens: StepTokens | null, usedModel: boolean): TraceField[] => {
   if (!usedModel || !tokens) {
+    const reason = usedModel ? MISSING.noTokenCount : MISSING.noModelCall;
     return [
-      field('tokens', 'Tokens', 'developer', missing(MISSING.noModelCall)),
-      field('cost', 'Cost', 'developer', missing(MISSING.noModelCall)),
+      field('tokens', 'Tokens', 'developer', missing(reason)),
+      field('cost', 'Cost', 'developer', missing(reason)),
     ];
   }
   return [

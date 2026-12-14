@@ -21,6 +21,8 @@ export interface TraceSummaryView {
   totalDurationMs: number;
   tokensTotal: number;
   costUsd: number | null;
+  /** Model calls that reported no count, so `tokensTotal` and `costUsd` leave them out. */
+  callsWithoutCount: number;
   outcome: TurnOutcome;
   /**
    * Which node failed, when `outcome` is `failed`. Null otherwise. Failing at the router
@@ -105,6 +107,7 @@ export const summarizeEnvelope = (envelope: TraceEnvelope): TraceSummaryView => 
     totalDurationMs: envelope.total_duration,
     tokensTotal: envelope.total_tokens.total,
     costUsd: envelope.total_tokens.cost,
+    callsWithoutCount: envelope.total_tokens.calls_without_count,
     outcome,
     // Only meaningful on a failed turn: a paused turn can carry an error too (resolve's
     // `no_data` branch), and naming a step there would contradict the outcome beside it.

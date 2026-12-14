@@ -83,7 +83,7 @@ did this time) and `why` (why the step exists at all). Render both verbatim.
 | `error`                                                   | Why it could not proceed.                                    | user      |
 | `derived_tool_calls[0].function_args`                     | Its arguments.                                               | developer |
 | `llm_provider`, `model_used`                              | `null` ⇒ no model ran. The authoritative signal.             | developer |
-| `tokens`                                                  | `null` when no model ran. See §4.                            | developer |
+| `tokens`                                                  | `null` when no model ran, or it reported no count. See §4.   | developer |
 | `llm_response`                                            | The model's text reply; `null` when it chose a tool instead. | developer |
 | `messages`                                                | The prompt that was **sent**, never the reply.               | developer |
 | `available_assets.available_tools`                        | What the model could choose from.                            | developer |
@@ -161,6 +161,7 @@ reason on hover. Never an empty cell, never a zero.
 | Situation                                                       | Why it is null                                          |
 | --------------------------------------------------------------- | ------------------------------------------------------- |
 | `llm_provider` / `model_used` / `tokens`, on any no-model branch | No model was called.                                    |
+| `tokens`, where `llm_provider` is set                           | The model reported no count - unknown, not zero.        |
 | `tokens.cost`                                                   | No prices are configured - unknown, not free.           |
 | `min_severity`                                                  | The model supplied none; not backfilled with a default. |
 | `derived_tool_calls`                                            | The model answered in text instead of picking a tool.   |

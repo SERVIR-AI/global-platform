@@ -17,11 +17,9 @@ export type TraceNode = 'router' | 'resolve' | 'fetch' | 'operate' | 'finalize';
  * `cost_in`/`cost_out` are emitted by `tracing.py:_usage()` but are absent from the
  * schema's own `required` list, so they stay optional here.
  *
- * Caveat: on the router's `apply_choice` branch this object is present but ALL ZEROS
- * (`tracing.py:193` calls `_usage(None, ...)`), not `null`. Zero tokens there means
- * "no model was called", not "a model was called and used nothing". Use
- * `stepUsedModel()` in `lib/trace/selectors.ts` to tell the two apart — never infer it
- * from the token counts.
+ * A step's `tokens` is null when no model was called, and also when the model reported no
+ * count. Use `stepUsedModel()` in `lib/trace/selectors.ts` to tell the two apart — never
+ * infer it from the token counts.
  */
 /**
  * One model call's usage. Costs are null when the backend has no prices configured —
@@ -44,6 +42,8 @@ export interface EnvelopeTokens {
   out: number;
   total: number;
   cost: number | null;
+  /** Model calls that reported no count. Above 0, the totals and the cost are incomplete. */
+  calls_without_count: number;
 }
 
 /** Fields every step carries, whatever its node. */

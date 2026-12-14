@@ -70,6 +70,8 @@ const TraceSummary: FC<TraceSummaryProps> = ({ summary, detail }) => {
       {detail === 'developer' && (
         <span className="text-base-content/50">
           {formatTokens(summary.tokensTotal)} tokens · {formatCost(summary.costUsd)}
+          {summary.callsWithoutCount > 0 &&
+            ` · incomplete: ${summary.callsWithoutCount} model call${summary.callsWithoutCount === 1 ? '' : 's'} reported no count`}
         </span>
       )}
     </span>
