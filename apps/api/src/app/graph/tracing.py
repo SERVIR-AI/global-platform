@@ -36,14 +36,14 @@ def _transcript(messages: list[dict] | None) -> list[dict] | None:
     return out
 
 def _usage(resp, price_in, price_out) -> dict | None:
-    """Token counts and cost for one model call, or None when there was no call.
+    """Token counts and cost for one model call, or None when there was no call or the model
+    reported no count. The step's llm_provider tells the two apart: it is None when no model ran.
 
-    None and a zeroed dict are different claims: None says no model ran, zeros would say
-    one ran and used nothing. The router's apply_choice branch is the case that matters —
-    it resumes a paused turn deterministically, and reporting `0 in / 0 out` there reads
-    as a free model call rather than as no call at all.
+    None and a zeroed dict are different claims: zeros would say a model ran and used nothing.
+    The router's apply_choice branch resumes a paused turn deterministically, and reporting
+    `0 in / 0 out` there reads as a free model call rather than as no call at all.
     """
-    tokens = token_counts(resp, none_if_missing=True)
+    tokens = token_counts(resp)
     if tokens is None:
         return None
     priced = bool(price_in or price_out)
@@ -509,7 +509,8 @@ def build_trace_envelope(events: list[dict], thread_id: str, trace_id: str,
     """Build the per-turn trace envelope from this
     turn's step events. total_duration sums every step's duration. total_tokens sums only
     steps that carry a real tokens value (resolve/operate never produce one; finalize's
-    error_echo branch sets it to None) — skipped, not coerced to zero.
+    error_echo branch sets it to None) — skipped, not coerced to zero. A step where a model
+    ran and reported no count is skipped too, and counted in calls_without_count.
 
     `step` is renumbered here, and this is the authoritative value. 
     Renumbering by position sets the correct step value for
@@ -526,6 +527,7 @@ def build_trace_envelope(events: list[dict], thread_id: str, trace_id: str,
         "out": sum(t["out"] for t in token_steps),
         "total": sum(t["total"] for t in token_steps),
         "cost": sum(costs) if costs else None,
+        "calls_without_count": sum(1 for e in events if e.get("llm_provider") and not e.get("tokens")),
     }
     return {
         "thread_id": thread_id,

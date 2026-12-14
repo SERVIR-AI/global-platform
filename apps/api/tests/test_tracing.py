@@ -12,6 +12,7 @@ import pytest
 
 from app.config import get_settings
 from app.graph import tracing
+from app.llm import token_counts
 
 # Every key a route step must carry. Dropping one in tracing.py breaks this test.
 _REQUIRED_FIELDS = {
@@ -714,10 +715,30 @@ def test_build_trace_envelope_renumbers_steps_by_position(log):
     assert [e["step"] for e in envelope["steps"]] == [0, 1, 2, 3]
 
 
+def test_build_trace_envelope_counts_the_calls_that_reported_no_count(log):
+    """Left out of the total, which says so; a step where no model ran is not one of them."""
+    uncounted = dict(_FINALIZE_STEP_LLM, tokens=None, llm_provider="gemini")
+    no_model = dict(_FINALIZE_STEP_LLM, tokens=None, llm_provider=None)
+    total = tracing.build_trace_envelope([_ROUTE_STEP, uncounted, no_model], thread_id="t1",
+                                         trace_id="tr1")["total_tokens"]
+    log("TOTAL", total)
+    assert total["total"] == _ROUTE_STEP["tokens"]["total"]
+    assert total["calls_without_count"] == 1
+
+
+@pytest.mark.parametrize("usage, counts", [
+    (None, None), (SimpleNamespace(prompt_tokens=7), None),
+    (SimpleNamespace(prompt_tokens=7, completion_tokens=0), {"in": 7, "out": 0})])
+def test_a_token_count_is_reported_whole_or_not_at_all(usage, counts):
+    """A missing count is None; a reported zero stays zero."""
+    assert token_counts(SimpleNamespace(usage=usage)) == counts
+
+
 def test_build_trace_envelope_empty_events(log):
     envelope = tracing.build_trace_envelope([], thread_id="t1", trace_id="tr1")
     assert envelope["total_duration"] == 0
-    assert envelope["total_tokens"] == {"in": 0, "out": 0, "total": 0, "cost": None}
+    assert envelope["total_tokens"] == {"in": 0, "out": 0, "total": 0, "cost": None,
+                                        "calls_without_count": 0}
     assert envelope["steps"] == []
 
 

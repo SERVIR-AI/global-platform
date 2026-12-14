@@ -49,6 +49,9 @@ class Usage(BaseModel):
     input_tokens: int | None = None
     output_tokens: int | None = None
     total_tokens: int | None = None
+    calls_without_count: int = Field(
+        default=0,
+        description="Model calls that reported no token count. Above 0, the totals are incomplete.")
 
 
 class ChatResponse(BaseModel):

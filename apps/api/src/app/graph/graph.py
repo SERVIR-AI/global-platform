@@ -65,7 +65,7 @@ class State(TypedDict):  # total=True by default: keys are required unless NotRe
     # the _add reducer. Always present — messages comes in via InputState, and route
     # writes usage on every path.
     messages: Annotated[list[dict], _add]  # OpenAI-format conversation dicts
-    usage: Annotated[list[dict], _add]     # per-LLM-call {in, out} token counts
+    usage: Annotated[list[dict | None], _add]  # per-LLM-call {in, out} token counts; None: not reported
     
     # Flow-dependent keys: absent on the decline/error short-circuits, so NotRequired.
     # Read them with state.get(...)

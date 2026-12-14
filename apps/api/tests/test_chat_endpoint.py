@@ -147,10 +147,36 @@ def test_trace_envelope_surfaced_and_persisted(aoi, make_client, monkeypatch, lo
     assert envelope["thread_id"] == body["thread_id"]
     assert envelope["trace_id"] == body["id"]
     assert envelope["total_duration"] > 0
-    assert set(envelope["total_tokens"]) == {"in", "out", "total", "cost"}
+    assert set(envelope["total_tokens"]) == {"in", "out", "total", "cost", "calls_without_count"}
     # No place was named, so the turn short-circuits: router refuses, finalize echoes it.
     assert [s["node"] for s in envelope["steps"]] == ["router", "finalize"]
 
     traces_dir = get_settings().traces_dir
     written = list(traces_dir.glob(f"{envelope['trace_id']}.envelope.json"))
     assert len(written) == 1
+
+
+def test_a_call_that_reports_no_count_marks_the_totals_incomplete(aoi, make_client, monkeypatch, log):
+    """The router's call reports its tokens and the answer's does not. The conversation's usage holds
+    the first and says one is missing; so does the second turn's trace, where only the answer's call ran."""
+    from app.api.routes import chat as chat_route
+    monkeypatch.setattr(gm.ingest, "ensure_aoi", lambda *a, **k: aoi)
+    monkeypatch.setattr(gm.ingest, "hazard_clip", lambda place, layer: aoi[layer])
+    stub = make_client(("tool", "roads_in_hazard", {"place": "Testville", "hazard_layers": ["hazard_flood"]}))
+    create = stub.create
+
+    def uncounted_answer(*args, **kwargs):
+        resp = create(*args, **kwargs)
+        if "tools" not in kwargs:
+            resp.usage = None
+        return resp
+    monkeypatch.setattr(stub, "create", uncounted_answer)
+    monkeypatch.setattr(chat_route, "build_client", lambda provider: stub)
+
+    def say(text, **thread):
+        return client.post("/api/chat", json={"messages": [{"role": "user", "content": text}],
+                                              "provider": "gemini", **thread}).json()
+    body = say("1", thread_id=say("flooded roads in Testville?")["thread_id"])
+    log("USAGE", body["usage"])
+    assert body["usage"] == {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15, "calls_without_count": 1}
+    assert body["trace_envelope"]["total_tokens"]["calls_without_count"] == 1
