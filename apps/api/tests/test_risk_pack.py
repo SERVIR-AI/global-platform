@@ -5,8 +5,12 @@ Uses the hermetic Testville AOI (conftest): flood severity 3 on the west half;
 Numbers the gate can check, no network, no Drive."""
 
 import pytest
+import yaml
 
+from app import store
+from app.config import get_settings
 from app.gate import publish, record
+from app.geo import schema, viz
 from app.mcp import assemble, packs
 from app.packs.risk import synthesis as risk
 
@@ -53,7 +57,6 @@ def test_the_risk_pack_assembles_with_real_numbers(offline_aoi, log):
 
 
 def test_the_pack_carries_a_resolvable_viz(offline_aoi, log):
-    from app import store
     p = assemble.assemble(place="Testville", hazard="flood")
     stored = store.load_pack(p["pack_id"])
     viz = stored["viz"]
@@ -63,6 +66,31 @@ def test_the_pack_carries_a_resolvable_viz(offline_aoi, log):
     assert viz["legend"] and viz["bounds"]
     assert viz["hazard_layer"]["geojson"]["features"]     # vectorized polygons
     assert "viz" not in p["stats"]                        # not duplicated in stats
+
+
+def test_a_risk_level_is_spelled_alike_in_the_citation_and_on_the_map(offline_aoi, log):
+    """A computed risk grid's name carries its weights tag, so the catalog has no legend for it and
+    the map uses the fallback labels."""
+    p = assemble.assemble(place="Testville", hazard="flood")
+    drawn = store.load_pack(p["pack_id"])["viz"]
+    assert drawn["layer_kind"] == "risk_level"
+    on_map = [drawn["legend"][str(level)]["label"] for level in range(1, 6)]
+    cited = [[point["c"] for point in c["series"]["points"]] for c in p["citations"]
+             if c["kind"] == "risk_level" and c.get("series")]
+    log("OUTPUT", f"map {on_map} citations {cited}")
+    assert cited and all(labels == on_map for labels in cited)
+
+
+def test_the_catalogs_severity_legends_use_the_same_spelling(log):
+    """Each 1 to 5 severity legend in conf/tiffs.yml, without the band a class may add in brackets."""
+    prefixes = tuple(n["prefix"] for n in schema.namespaces().values() if n.get("classes") == [1, 5])
+    with open(get_settings().tiffs_config_path) as f:
+        legends = {layer: row["legend"] for layer, row in yaml.safe_load(f).items()
+                   if layer.startswith(prefixes) and row.get("legend")}
+    log("OUTPUT", sorted(legends))
+    assert legends
+    for layer, legend in legends.items():
+        assert {level: label.split(" (")[0] for level, label in legend.items()} == viz._DEFAULT_LABELS, layer
 
 
 def test_the_full_risk_loop_gates_and_receipts(offline_aoi, log):
