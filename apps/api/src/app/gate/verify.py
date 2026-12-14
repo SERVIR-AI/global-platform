@@ -37,12 +37,12 @@ def groundedness(draft: str, pack_id: str) -> dict:
     # The pack's own computed figures count as evidence: the area of interest, the
     # asset totals, the weights. Quoting the platform's number back at it is the
     # opposite of making one up.
-    # The pack's declared gaps go in too: it already announces when it holds no
-    # document about the country or crop asked for, and nothing used to check that
-    # the draft repeated it.
+    # The pack's declared gaps go in too: a link stated in one is served, and the pack's row
+    # may check that the draft repeats them.
     r = grounded.check_grounded(draft, citations, sections,
                                 extra_evidence=pack.get("stats"),
-                                gaps=pack.get("gaps"))
+                                gaps=pack.get("gaps"),
+                                unacknowledged_gaps=row.get("unacknowledged_gaps"))
     # Store the FULL verified text + its hash: a receipt that can't show what
     # passed can't answer "is the circulating copy the one you verified?".
     digest = hashlib.sha256(draft.encode("utf-8")).hexdigest()

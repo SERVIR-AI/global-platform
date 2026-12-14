@@ -154,6 +154,45 @@ def test_a_pack_stored_with_empty_sections_is_declined(log):
     assert out["status"] == "declined" and "EMPTY required_sections" in out["note"]
 
 
+@pytest.mark.parametrize("name", [None, "food-security"])
+def test_a_draft_that_writes_past_food_securitys_gap_is_warned_about(name, log):
+    """The pack says when no document covers the country asked for. A draft that goes on about it
+    without saying so passes with a warning; one that says so gets none."""
+    pack_id = store.save_pack({
+        "citations": [{"n": 1, "text": "Maize was planted late."}], "required_sections": ["## A"],
+        "gaps": ["NO DOCUMENT IN THE LIBRARY IS ABOUT ETHIOPIA. Its closest matches are about Kenya."],
+        **({"pack": name} if name else {})})
+    out = verify.groundedness("## A\n\nMaize was planted late in Ethiopia [1].", pack_id)
+    log("OUTPUT", out["warnings"])
+    assert out["passed"] is True and "no document about Ethiopia" in out["gaps_not_acknowledged"][0]
+    assert out["warnings"] == [f"claim about an uncovered target: {out['gaps_not_acknowledged'][0]}"]
+    said = verify.groundedness("## A\n\nNo document covers Ethiopia. Maize was planted late [1].", pack_id)
+    assert said["gaps_not_acknowledged"] == said["warnings"] == []
+
+
+def test_any_packs_row_can_check_its_own_gaps(toy_pack, monkeypatch, log):
+    """Its warnings reach the reply and the receipt, and the draft still passes."""
+    monkeypatch.setitem(packs.PACKS[toy_pack], "unacknowledged_gaps",
+                        lambda draft, gaps: [g for g in gaps if g not in draft])
+    p = assemble.assemble(pack=toy_pack, place="siteA")
+    out = publish.answer(p["pack_id"], "## Reading\n\nIt reads 42 units [1].\n\n## Caveats\n\nIt read "
+                                       "40 units before [2].", question="toy site check")
+    log("OUTPUT", out["warnings"])
+    assert out["passed"] is True
+    assert out["warnings"] == record.record(receipt_id=out["receipt_id"])["warnings"] \
+        == ["claim about an uncovered target: no toy corpus exists"]
+
+
+def test_a_climate_index_cited_by_another_pack_keeps_its_warning(log):
+    """The words come with the feed, in its contributor's notes, whichever pack the feed is bound to."""
+    pack_id = store.save_pack({"pack": "risk", "gaps": [], "required_sections": ["## A"], "citations": [
+        {"n": 1, "text": "Nino 1+2 is warm. Contributor guidance: Driver signal only: a Pacific index."}]})
+    out = verify.groundedness("## A\n\nFlooding will follow in Battambang [1].", pack_id)
+    log("OUTPUT", out["warnings"])
+    assert out["passed"] is True
+    assert [c["cites"] for c in out["local_claims_on_driver_evidence"]] == [[1]]
+
+
 def test_legacy_packs_without_retrieval_still_classify(log):
     """Packs minted before 2026-08-27 have no retrieval field — the kind-tuple
     fallback must keep their receipts honest."""

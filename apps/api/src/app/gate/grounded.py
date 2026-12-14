@@ -696,6 +696,7 @@ def _citation_values(c: dict) -> list[float]:
     return sorted(set(out))
 
 
+# The climate-index feeds and contributors' notes on a feed write this, and any pack may cite them.
 _DRIVER_ONLY = re.compile(r"DRIVER SIGNAL ONLY|says nothing about rainfall", re.I)
 _LOCAL_CLAIM = re.compile(
     r"\b(rainfall|rains|precipitation|harvest|crop|yield|planting|sowing|"
@@ -937,43 +938,12 @@ def _fmt(v: float) -> set:
     return out
 
 
-
-_GAP_SUBJECT = re.compile(r"NO DOCUMENT IN THE LIBRARY IS ABOUT ([A-Z][A-Z \-\'']+?)\.")
-_ACK_PHRASES = ("no document", "no evidence", "nothing here observes", "not covered",
-                "no source", "does not transfer", "no data", "outside the library",
-                "not in the library", "library holds nothing", "cannot be answered")
-
-
-def _unacknowledged_gaps(draft: str, gaps) -> list[str]:
-    """Declared 'we hold nothing about X' gaps that the draft writes straight past.
-
-    The pack already announces when it has no document about the country or crop
-    asked for. Nothing made the draft repeat it, so a confident brief about an
-    uncovered target passed the gate and minted a receipt. WARNING for now, not a
-    block: an honest brief that DOES own the gap must never be punished, and the
-    false-alarm rate has to be measured before this is made binding.
-    """
-    low = draft.lower()
-    owned = any(p in low for p in _ACK_PHRASES)
-    out = []
-    for g in gaps or []:
-        m = _GAP_SUBJECT.search(str(g))
-        if not m:
-            continue
-        subject = m.group(1).strip()
-        if subject.lower() not in low:
-            continue        # the draft never claims anything about it at all
-        if not owned:
-            out.append(f"the pack declares it holds no document about {subject.title()}, "
-                       f"and the draft makes claims about {subject.title()} without "
-                       "stating that gap")
-    return out
-
-
-def check_grounded(draft, citations, sections, extra_evidence=None, gaps=None):
+def check_grounded(draft, citations, sections, extra_evidence=None, gaps=None,
+                   unacknowledged_gaps=None):
     """Blocking: sections present, no model-written Sources, citations resolve, every paragraph
     cites, every load-bearing figure (digits, words, a magnitude) traces to the evidence, every
-    link is one the pack carries (G13). `sections`: the headers the pack requires."""
+    link is one the pack carries (G13). `sections` and `unacknowledged_gaps` are the pack's own,
+    from its registry row: the headers it requires, and its check of the gaps it declared."""
     valid = {c["n"] for c in citations}
     used = _cited_numbers(draft)
     phantom = sorted(used - valid)
@@ -1037,7 +1007,7 @@ def check_grounded(draft, citations, sections, extra_evidence=None, gaps=None):
     links = _links_not_served(draft, citations, extra_evidence, gaps)
     misattributed = _attribution_warnings(draft, citations, read, paras)
     driver_only = _driver_only_claims(draft, citations)
-    unowned_gaps = _unacknowledged_gaps(draft, gaps)
+    unowned_gaps = unacknowledged_gaps(draft, gaps) if unacknowledged_gaps else []
     failures = []
     if missing_sections:
         failures.append(f"missing required sections: {missing_sections}")

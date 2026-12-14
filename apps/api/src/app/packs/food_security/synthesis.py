@@ -9,6 +9,7 @@ brief whose citations don't resolve does not ship.
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 
 from ...config import get_settings
@@ -373,6 +374,38 @@ def _pack_bound_sources(trace, gaps, country=None):
     if elsewhere:
         trace.append(f"pack_sources[skipped:{','.join(sorted(elsewhere))}] scoped elsewhere")
         gaps.append(feeds.scope_gap(elsewhere))
+    return out
+
+
+_GAP_SUBJECT = re.compile(r"NO DOCUMENT IN THE LIBRARY IS ABOUT ([A-Z][A-Z \-\'']+?)\.")
+_ACK_PHRASES = ("no document", "no evidence", "nothing here observes", "not covered",
+                "no source", "does not transfer", "no data", "outside the library",
+                "not in the library", "library holds nothing", "cannot be answered")
+
+
+def unacknowledged_gaps(draft: str, gaps) -> list[str]:
+    """Declared 'we hold nothing about X' gaps that the draft writes straight past.
+
+    The pack already announces when it has no document about the country or crop
+    asked for. Nothing made the draft repeat it, so a confident brief about an
+    uncovered target passed the gate and minted a receipt. WARNING for now, not a
+    block: an honest brief that DOES own the gap must never be punished, and the
+    false-alarm rate has to be measured before this is made binding.
+    """
+    low = draft.lower()
+    owned = any(p in low for p in _ACK_PHRASES)
+    out = []
+    for g in gaps or []:
+        m = _GAP_SUBJECT.search(str(g))
+        if not m:
+            continue
+        subject = m.group(1).strip()
+        if subject.lower() not in low:
+            continue        # the draft never claims anything about it at all
+        if not owned:
+            out.append(f"the pack declares it holds no document about {subject.title()}, "
+                       f"and the draft makes claims about {subject.title()} without "
+                       "stating that gap")
     return out
 
 
