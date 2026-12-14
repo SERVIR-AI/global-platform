@@ -24,7 +24,7 @@ thread_id        the conversation - shared by both files
 trace_id         this turn - different in each file
 created_at       when the envelope was assembled
 total_duration   milliseconds
-total_tokens     {in, out, total, cost}
+total_tokens     {in, out, total, cost, calls_without_count}
 steps            ordered, each with a `step` index and a `node` kind
 ```
 

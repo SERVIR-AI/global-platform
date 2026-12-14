@@ -55,10 +55,11 @@ def build_client(provider: Provider) -> OpenAI:
     return OpenAI(base_url=row.base_url, api_key=row.api_key)
 
 
-def token_counts(resp, *, none_if_missing: bool = False) -> dict | None:
-    """The prompt and completion tokens of one chat completion, as {"in", "out"}. A response with no
-    usage gives zeros, or None when none_if_missing is set."""
+def token_counts(resp) -> dict | None:
+    """The prompt and completion tokens of one chat completion, as {"in", "out"}. None when the
+    response does not report both: a missing count is unknown, not zero."""
     u = getattr(resp, "usage", None)
-    if not u:
-        return None if none_if_missing else {"in": 0, "out": 0}
-    return {"in": getattr(u, "prompt_tokens", 0) or 0, "out": getattr(u, "completion_tokens", 0) or 0}
+    tokens_in, tokens_out = getattr(u, "prompt_tokens", None), getattr(u, "completion_tokens", None)
+    if tokens_in is None or tokens_out is None:
+        return None
+    return {"in": tokens_in, "out": tokens_out}

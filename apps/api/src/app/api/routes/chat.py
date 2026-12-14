@@ -18,12 +18,16 @@ from ...schemas import ChatMessage, ChatRequest, ChatResponse, Usage
 router = APIRouter()
 
 
-def _usage(usages: list[dict]) -> Usage | None:
+def _usage(usages: list[dict | None]) -> Usage | None:
+    """The conversation's token totals, None when no model was called. A call that reported no
+    count is left out of the totals and counted."""
     if not usages:
         return None
-    total_in = sum(u["in"] for u in usages)
-    total_out = sum(u["out"] for u in usages)
-    return Usage(input_tokens=total_in, output_tokens=total_out, total_tokens=total_in + total_out)
+    counted = [u for u in usages if u is not None]
+    total_in = sum(u["in"] for u in counted)
+    total_out = sum(u["out"] for u in counted)
+    return Usage(input_tokens=total_in, output_tokens=total_out, total_tokens=total_in + total_out,
+                 calls_without_count=len(usages) - len(counted))
 
 
 # Short, layman button labels for the 3-way ask (the agent's option keys -> what a user sees).
