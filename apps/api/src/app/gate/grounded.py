@@ -970,16 +970,14 @@ def _unacknowledged_gaps(draft: str, gaps) -> list[str]:
     return out
 
 
-def check_grounded(draft, citations, sections=None, extra_evidence=None,
-                   gaps=None):
+def check_grounded(draft, citations, sections, extra_evidence=None, gaps=None):
     """Blocking: sections present, no model-written Sources, citations resolve, every paragraph
     cites, every load-bearing figure (digits, words, a magnitude) traces to the evidence, every
-    link is one the pack carries (G13). `sections`: another pack's own contract."""
-    from ..packs.food_security.synthesis import SECTIONS      # the default: that pack's contract
+    link is one the pack carries (G13). `sections`: the headers the pack requires."""
     valid = {c["n"] for c in citations}
     used = _cited_numbers(draft)
     phantom = sorted(used - valid)
-    missing_sections = [s for s in (SECTIONS if sections is None else sections) if s not in draft]
+    missing_sections = [s for s in sections if s not in draft]
     wrote_sources = "## Sources" in draft
     paragraphs = []                    # header lines don't shield the prose under them
     for block in draft.split("\n\n"):

@@ -658,7 +658,7 @@ def synthesize(question, provider=None, model=None, calendar=None,
             trace.append(f"synthesis attempt {attempt} -> model declined")
             return _declined(draft, trace=trace, usage=usage, citations=citations,
                              stats=stats) | {"provider": provider, "model": model}
-        check = grounded.check_grounded(draft, citations)
+        check = grounded.check_grounded(draft, citations, SECTIONS)
         check["attempts"] = attempt
         trace.append(f"groundedness attempt {attempt} -> "
                      + ("PASS" if check["passed"] else "FAIL: " + "; ".join(check["failures"])))

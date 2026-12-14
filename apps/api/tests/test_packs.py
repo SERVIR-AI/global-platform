@@ -7,10 +7,14 @@ ARCHITECTURE §2/§3 promise, previously true for feeds and compositions and fal
 for the loop itself.
 """
 
+import ast
 import asyncio
+import importlib.util
+from pathlib import Path
+
 import pytest
 
-from app.gate import publish, record, verify
+from app.gate import grounded, publish, record, verify
 from app.mcp import assemble, packs
 from app import store
 
@@ -107,6 +111,47 @@ def test_verify_decline_no_longer_leaks_fs_sections(log):
     assert v["status"] == "declined"
     assert "required_sections" not in v
     assert "food-security" in v["available_packs"]
+
+
+def test_nothing_in_the_gate_imports_a_pack(log):
+    """The gate takes what it needs of a pack from the pack's registry row, so a built-in pack
+    and a contributed one are gated alike."""
+    found = []
+    for path in sorted(Path(verify.__file__).parent.glob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text())):
+            names = [a.name for a in node.names] if isinstance(node, (ast.Import, ast.ImportFrom)) else []
+            if isinstance(node, ast.ImportFrom):
+                base = importlib.util.resolve_name("." * node.level + (node.module or ""), "app.gate")
+                names = [f"{base}.{n}" for n in names]
+            found += [f"{path.name}:{node.lineno} {n}" for n in names if f"{n}.".startswith("app.packs.")]
+    log("OUTPUT", found)
+    assert found == []
+
+
+def test_the_checker_has_no_default_sections(log):
+    """A caller that forgets its pack's sections fails, rather than being held to food security's."""
+    with pytest.raises(TypeError):
+        grounded.check_grounded("It reads 42 units [1].", [{"n": 1, "text": "42 units"}])
+
+
+@pytest.mark.parametrize("name", [None, *packs.available()])
+def test_a_pack_stored_without_sections_is_held_to_its_rows(name, log):
+    """Packs stored before 2026-08-27 carry no sections; food security's composition stores no name."""
+    pack_id = store.save_pack({"citations": [{"n": 1, "text": "42 units"}], "gaps": [],
+                               **({"pack": name} if name else {})})
+    out = verify.groundedness("It reads 42 units [1].", pack_id)
+    log("OUTPUT", out["missing_sections"])
+    assert out["missing_sections"] == out["required_sections"] \
+        == packs.PACKS[name or "food-security"]["sections"]()
+
+
+def test_a_pack_stored_with_empty_sections_is_declined(log):
+    """Empty is a storage fault, never a pack that requires nothing."""
+    pack_id = store.save_pack({"pack": "risk", "citations": [{"n": 1, "text": "42 units"}],
+                               "required_sections": []})
+    out = verify.groundedness("It reads 42 units [1].", pack_id)
+    log("OUTPUT", out["note"])
+    assert out["status"] == "declined" and "EMPTY required_sections" in out["note"]
 
 
 def test_legacy_packs_without_retrieval_still_classify(log):
