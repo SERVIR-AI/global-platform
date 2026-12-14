@@ -21,7 +21,7 @@ from . import overlay, tiffs
 # A generic low->high severity ramp (1..5). One source of truth for feature colors,
 # the raster ramp, and the legend swatches.
 SEVERITY_COLORS = {1: "#ffffb2", 2: "#fecc5c", 3: "#fd8d3c", 4: "#f03b20", 5: "#bd0026"}
-_DEFAULT_LABELS = {1: "Very low", 2: "Low", 3: "Moderate", 4: "High", 5: "Very high"}
+_DEFAULT_LABELS = {1: "Very Low", 2: "Low", 3: "Moderate", 4: "High", 5: "Very High"}   # as the catalog spells them
 
 
 def legend_colored(hazard):

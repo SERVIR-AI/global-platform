@@ -197,7 +197,7 @@ name_field: name</code></pre>
 <section id="vulnerable">
 <h2><span class="num">04</span>Vulnerable people — a weight in the risk formula</h2>
 <p class="lede">Your vulnerable-people layer is a normalised index from 0 to 1. To take part in the platform's risk formula it must first be reclassified into quintile classes 1 to 5 (0 for no data). Once it lands, you add it to the flood recipe with a <strong>weights</strong> contribution, and from then on every flood risk level in Thailand is computed with your layer inside it. The pack states the weights it used, so a reader can see that your layer carried the weight you gave it.</p>
-<div class="say"><span class="say-k">What to say to Claude</span><p>Add our vulnerable-people layer using <code>contribute_submit</code> with kind <code>raster</code>. The layer is <code>vulnerability_vulnerable_people</code>, the GeoTIFF is at &lt;DIRECT URL&gt;. Title "Vulnerable people, Thailand (normalised, reclassed 1–5)", source "ADPC, from census and DDPM vulnerability index", licence CC-BY-4.0, vintage 2026-09. Legend: 1 Very low, 2 Low, 3 Moderate, 4 High, 5 Very high. Declared contract: dtype uint8, valid_min 0, valid_max 5, nodata 0. Description: share of population in vulnerable groups (elderly, disabled, under five), normalised 0–1 and reclassed to quintiles.</p></div>
+<div class="say"><span class="say-k">What to say to Claude</span><p>Add our vulnerable-people layer using <code>contribute_submit</code> with kind <code>raster</code>. The layer is <code>vulnerability_vulnerable_people</code>, the GeoTIFF is at &lt;DIRECT URL&gt;. Title "Vulnerable people, Thailand (normalised, reclassed 1–5)", source "ADPC, from census and DDPM vulnerability index", licence CC-BY-4.0, vintage 2026-09. Legend: 1 Very Low, 2 Low, 3 Moderate, 4 High, 5 Very High. Declared contract: dtype uint8, valid_min 0, valid_max 5, nodata 0. Description: share of population in vulnerable groups (elderly, disabled, under five), normalised 0–1 and reclassed to quintiles.</p></div>
 <pre><code>kind: raster
 layer: vulnerability_vulnerable_people
 url: https://drive.google.com/uc?export=download&amp;id=&lt;FILE_ID&gt;
@@ -206,7 +206,7 @@ description: Share of population in vulnerable groups (elderly, disabled, under 
 source: ADPC, from census and DDPM vulnerability index
 license: CC-BY-4.0
 vintage: &quot;2026-09&quot;
-legend: {1: Very low, 2: Low, 3: Moderate, 4: High, 5: Very high}
+legend: {1: Very Low, 2: Low, 3: Moderate, 4: High, 5: Very High}
 declared: {dtype: uint8, valid_min: 0, valid_max: 5, nodata: 0}</code></pre>
 <p>The <code>declared</code> block is a contract: it is what you say the file <em>is</em>, and the platform checks the file against it before accepting. If the file's values fall outside the declared range, the contribution is declined with the observed values shown, so you can correct either the file or the declaration.</p>
 <h4>Then weight it into the flood recipe</h4>
@@ -240,7 +240,7 @@ description: Modelled 100-year flood depth reclassed to five depth bands; 0 mean
 source: ADPC hydrological model, Thailand
 license: CC-BY-4.0
 vintage: &quot;2026-08&quot;
-legend: {1: &quot;Very low (&lt;0.5 m)&quot;, 2: &quot;Low (0.5-1 m)&quot;, 3: &quot;Moderate (1-1.5 m)&quot;, 4: &quot;High (1.5-2.5 m)&quot;, 5: &quot;Very high (&gt;2.5 m)&quot;}
+legend: {1: &quot;Very Low (&lt;0.5 m)&quot;, 2: &quot;Low (0.5-1 m)&quot;, 3: &quot;Moderate (1-1.5 m)&quot;, 4: &quot;High (1.5-2.5 m)&quot;, 5: &quot;Very High (&gt;2.5 m)&quot;}
 declared: {dtype: int8, valid_min: 0, valid_max: 5, nodata: 0}</code></pre>
 <div class="say ask"><span class="say-k">Then ask</span><p>Using the Thailand RP100 depth layer, what is exposed in Bang Sue District?</p></div>
 </section>

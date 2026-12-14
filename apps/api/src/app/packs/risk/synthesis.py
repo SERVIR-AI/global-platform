@@ -33,11 +33,6 @@ SECTIONS = (
 _FLOOD_LINEAGE = "ADPC hazard_flood.tif, derived from JRC GLOFAS v2.1"
 
 
-# A computed risk grid carries no catalog legend; these are the platform's own
-# class labels for the 1-5 risk scale (the same scale the hub's indicator scheme uses).
-_RISK_LABELS = {k: v.title() for k, v in viz._DEFAULT_LABELS.items()}
-
-
 def _l2_risk(aoi, hz, trace, gaps):
     """Compute the Layer-2 risk grid for this AOI: hazard crossed with weighted
     vulnerability (conf/risk_l2.yml). Returns (aoi key, weights) or (None, None)
@@ -691,12 +686,12 @@ def gather_risk_evidence(target: dict, focus: str, trace: list,
                          f"{aoi.get('name', place)} sit at risk level {min_sev} or higher "
                          f"once {hz.removeprefix('hazard_')} hazard is crossed with weighted "
                          f"vulnerability. By risk level — "
-                         f"{_severity_text(rk['by_severity'], _RISK_LABELS, 'risk level')}. "
+                         f"{_severity_text(rk['by_severity'], viz._DEFAULT_LABELS, 'risk level')}. "
                          "Risk level is not hazard severity: a cell in a severe hazard class "
                          "with low vulnerability lands lower."),
                 "method": "combine_l2",
             }
-            sr = _series(f"risk_{layer}", rk["by_severity"], _RISK_LABELS,
+            sr = _series(f"risk_{layer}", rk["by_severity"], viz._DEFAULT_LABELS,
                          f"{layer} by risk level")
             if sr:
                 cit["series"] = sr
