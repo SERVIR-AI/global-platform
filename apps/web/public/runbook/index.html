@@ -1028,6 +1028,29 @@ platform_capabilities
   <p><strong>To remove:</strong> <code>remove-pack coastal-tides</code> (deletes the module;
   built-ins refuse; receipts minted while it was live stay replayable).</p>
 
+  <p><strong>If a pack that worked before December 2026 stopped working.</strong> The
+  platform&rsquo;s modules moved between 23 November and 1 December 2026. A pack file left in
+  <code>app/packs_ext/</code> is not loaded, and the server&rsquo;s log names it at start-up. A pack
+  that imports an old path is not loaded either, or declines every question and names the module.
+  Move the file, change its imports, and run the doctor again. A relative import needs one more
+  dot: <code>from ..rag</code> is now <code>from ...rag</code>.</p>
+  <div class="tablewrap"><table id="moved-modules">
+    <tr><th>Old path</th><th>Path now</th></tr>
+    <tr><td><code>app.packs_ext</code></td><td><code>app.packs.packs_ext</code></td></tr>
+    <tr><td><code>app.graph.geo</code></td><td><code>app.geo</code></td></tr>
+    <tr><td><code>app.mcp.feeds</code></td><td><code>app.feeds.feeds</code></td></tr>
+    <tr><td><code>app.mcp.climate_indices</code></td><td><code>app.feeds.climate_indices</code></td></tr>
+    <tr><td><code>app.mcp.enso_forecast</code></td><td><code>app.feeds.enso_forecast</code></td></tr>
+    <tr><td><code>app.food_security</code></td><td><code>app.packs.food_security</code></td></tr>
+    <tr><td><code>app.risk</code></td><td><code>app.packs.risk</code></td></tr>
+    <tr><td><code>app.land_cover</code></td><td><code>app.packs.land_cover</code></td></tr>
+    <tr><td><code>app.mcp.store</code></td><td><code>app.store</code></td></tr>
+    <tr><td><code>app.mcp.verify</code></td><td><code>app.gate.verify</code></td></tr>
+    <tr><td><code>app.mcp.publish</code></td><td><code>app.gate.publish</code></td></tr>
+    <tr><td><code>app.mcp.record</code></td><td><code>app.gate.record</code></td></tr>
+    <tr><td><code>app.mcp.ui</code></td><td><code>app.ui.ui</code></td></tr>
+  </table></div>
+
   <h3>Removing a contribution</h3>
 <pre><code>uv run --project apps/api python -m app.contrib.cli remove-doc food-security &lt;doc-id&gt;
 uv run --project apps/api python -m app.contrib.cli remove-feed &lt;dataset&gt;

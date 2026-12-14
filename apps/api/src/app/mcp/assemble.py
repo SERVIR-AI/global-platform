@@ -7,6 +7,7 @@ Declared gaps are content, not omissions.
 
 from __future__ import annotations
 
+import logging
 import time
 from datetime import datetime, timezone
 
@@ -15,6 +16,8 @@ from ..llm import MissingAPIKey
 from ..rag.store import CorpusError
 from . import context, layers as layers_step, loop, methods_step, packs, vectors as vectors_step
 from .. import store
+
+log = logging.getLogger(__name__)
 
 # Persisted with the pack for the embed and the replay, never returned to the model.
 NOT_RETURNED = ("viz", "layers_area", "vectors_area")
@@ -138,6 +141,13 @@ def assemble(country: str | None = None, crop: str | None = None,
         citations, gaps, stats = spec["gather"](target, focus, trace, extras)
     except MissingAPIKey as exc:
         return declined(f"embedding key missing: {exc}", coverage=False)
+    except ImportError as exc:
+        # A contributed pack may import a module that has moved. A failed `from x import y` ends its
+        # message with the file's path on this server: that goes to the log, not into the reply.
+        log.warning("pack %s cannot import a module", pack_id_name, exc_info=True)
+        return declined(f"pack {pack_id_name!r} cannot run: {str(exc).split(' (')[0]}. If the module "
+                        "moved, the runbook (section E) has its new path; if not, it has to be "
+                        "installed on the server.", coverage=False)
     except ValueError as exc:
         # A gatherer refusing its target (unknown hazard, bad month...) is a
         # GOVERNED decline, not a transport error — rule 2, at the dispatch seam
