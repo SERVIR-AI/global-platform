@@ -49,8 +49,8 @@ def _unknown_kind(kind: str) -> str:
     return (f"unknown kind {kind!r} — over the MCP you can contribute: " + ", ".join(KINDS)
             + " (packs stay on the developer path)")
 STATUSES = ("pending", "approved", "rejected", "withdrawn", "failed")
-PENDING_CAP = 20               # open contributions per contributor
-# Submissions per contributor per rolling hour: GRP_CONTRIB_HOURLY_CAP (config.py).
+# Contributions waiting for review per contributor: GRP_CONTRIB_PENDING_CAP; submissions
+# per contributor per rolling hour: GRP_CONTRIB_HOURLY_CAP (config.py).
 
 _HISTORY = ("removal stops future use, it does not rewrite history — packs and "
             "receipts minted while the preview was live stay replayable")
@@ -2888,14 +2888,15 @@ def _caps(caller: identity.Caller) -> tuple[list[str], str | None]:
     contributor (identity.py: the token subject); with OAuth off everyone on the box is one."""
     from ..config import get_settings
     cap = max(0, int(get_settings().grp_contrib_hourly_cap or 0))
+    pending_cap = max(0, int(get_settings().grp_contrib_pending_cap or 0))
     now = datetime.now(timezone.utc)
     since = (now - timedelta(hours=1)).isoformat()
 
     def refuse(held: list[str], pending: int, recent: list[str]) -> list[str]:
         problems = []
-        if pending + len(held) >= PENDING_CAP:
+        if pending_cap and pending + len(held) >= pending_cap:
             problems.append(f"you have {pending + len(held)} contributions awaiting review — the "
-                            f"cap is {PENDING_CAP}; wait for a decision or withdraw one")
+                            f"cap is {pending_cap}; wait for a decision or withdraw one")
         used = len(recent) + len(held)
         if cap and used >= cap:
             oldest = min(datetime.fromisoformat(t) for t in recent + held)
