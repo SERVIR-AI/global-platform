@@ -234,6 +234,9 @@ class Settings(BaseSettings):
     # are parsed in memory whole (a GeoJSON costs several times its size), so they keep a
     # lower cap than rasters, which stream to disk and are sampled block by block.
     grp_contrib_max_bytes_other: int = 500 * 1024 * 1024
+    # Contributions one contributor may have waiting for review at once
+    # (GRP_CONTRIB_PENDING_CAP); 0 = no cap.
+    grp_contrib_pending_cap: int = 20
     # Submissions one contributor may make per rolling hour (GRP_CONTRIB_HOURLY_CAP);
     # 0 = no cap. Under OAuth each signed-in person is their own contributor; with
     # OAuth off everyone on the box is one (local-dev) and shares this budget — a

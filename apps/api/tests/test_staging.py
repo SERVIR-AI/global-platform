@@ -178,7 +178,7 @@ def test_fetch_refusals_become_declines(env, monkeypatch, log):
 
 
 def test_pending_cap_is_enforced(env, monkeypatch, log):
-    monkeypatch.setattr(staging, "PENDING_CAP", 2)
+    monkeypatch.setattr(get_settings(), "grp_contrib_pending_cap", 2)
     for i in range(2):
         r = staging.submit("document", _manifest(url=f"https://example.org/{i}.txt"), OWNER)
         monkeypatch.setattr(fetch_policy, "fetch",
@@ -195,13 +195,26 @@ def test_a_slot_held_in_flight_counts_toward_both_caps(env, monkeypatch):
     now = datetime.now(timezone.utc)
     assert store.take_slot(OWNER.id, (now - timedelta(hours=1)).isoformat(), now.isoformat(),
                            lambda *got: [])[1]
-    monkeypatch.setattr(staging, "PENDING_CAP", 1)
+    monkeypatch.setattr(get_settings(), "grp_contrib_pending_cap", 1)
     problems, slot = staging._caps(OWNER)
     assert slot is None and "you have 1 contributions awaiting review" in problems[0], problems
-    monkeypatch.setattr(staging, "PENDING_CAP", 20)
+    monkeypatch.setattr(get_settings(), "grp_contrib_pending_cap", 20)
     monkeypatch.setattr(get_settings(), "grp_contrib_hourly_cap", 1)
     problems, slot = staging._caps(OWNER)
     assert slot is None and problems[0].startswith("1 submissions in the last hour"), problems
+
+
+def test_a_pending_cap_of_zero_is_no_cap(env, monkeypatch):
+    """GRP_CONTRIB_PENDING_CAP=0 takes the next submission however many wait for review."""
+    now = datetime.now(timezone.utc)
+    assert store.take_slot(OWNER.id, (now - timedelta(hours=1)).isoformat(), now.isoformat(),
+                           lambda *got: [])[1]
+    monkeypatch.setattr(get_settings(), "grp_contrib_hourly_cap", 0)
+    monkeypatch.setattr(get_settings(), "grp_contrib_pending_cap", 1)
+    assert "awaiting review" in staging._caps(OWNER)[0][0]
+    monkeypatch.setattr(get_settings(), "grp_contrib_pending_cap", 0)
+    problems, slot = staging._caps(OWNER)
+    assert problems == [] and slot, problems
 
 
 def test_coverage_and_capabilities_ignore_previews(env, log):
