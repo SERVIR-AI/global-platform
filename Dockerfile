@@ -11,7 +11,7 @@
 # without this an arm64 build host produces an image that dies on boot.
 
 # ---- web: the embed host, built to static files ----
-FROM --platform=linux/amd64 node:22-slim@sha256:5ec23b7c622b00547753bc6ffd78085dd868a68aeb41c8e0a1418f033e13d96d AS web
+FROM --platform=linux/amd64 node:22-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS web
 WORKDIR /w
 COPY apps/web/package.json apps/web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
