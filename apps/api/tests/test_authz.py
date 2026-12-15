@@ -243,6 +243,15 @@ def test_with_the_store_off_sharing_is_declined_in_words(env, file_host, monkeyp
     assert A2.may_view("anything") is True
 
 
+def test_an_operator_grants_and_takes_the_trusted_contributor_role(env):
+    """The role command offers every platform role in the model, trusted_contributor among them."""
+    who = ("user:user_a1", "trusted_contributor", authz.PLATFORM)
+    assert authz.check(*who) is False
+    assert authz.main(["role", "trusted_contributor", "user_a1"]) == 0 and authz.check(*who)
+    assert authz.main(["role", "trusted_contributor", "user_a1", "--remove"]) == 0
+    assert authz.check(*who) is False
+
+
 def test_the_model_file_and_the_json_agree():
     """model.fga is the readable twin of what the server loads: same types, relations."""
     import re
