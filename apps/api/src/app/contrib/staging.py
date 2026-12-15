@@ -2871,6 +2871,27 @@ def _needs_a_human(kind: str, manifest: dict, prepared: dict) -> str | None:
     return None
 
 
+def _auto_approval(caller: identity.Caller) -> tuple[str, str] | None:
+    """Why this caller's submission lands without a reviewer, as (label, note), or None.
+
+    GRP_AUTO_APPROVE lands everyone's; the trusted_contributor role in the authorization
+    store lands one person's or one hub's. A store that does not answer trusts nobody, so
+    the submission waits for a reviewer. `_needs_a_human` holds either way."""
+    from .. import authz
+    from ..config import get_settings
+    if get_settings().grp_auto_approve:
+        return "GRP_AUTO_APPROVE on", "this deployment lands contributions without review"
+    if not authz.enabled():
+        return None
+    try:
+        trusted = authz.check(authz.user_key(caller), "trusted_contributor", authz.PLATFORM)
+    except authz.AuthzUnavailable:
+        return None
+    if not trusted:
+        return None
+    return "trusted contributor", "this contributor's contributions land without review"
+
+
 def _public(rec: dict) -> dict:
     return {k: rec[k] for k in _PUBLIC if rec.get(k) is not None}
 
@@ -3104,7 +3125,8 @@ def submit(kind: str, manifest, caller: identity.Caller | None = None) -> dict:
         identity.unbind(token)
         store.release_slot(slot)
     rec = store.update_contribution(ident, {"preview": preview})
-    if get_settings().grp_auto_approve and hold:
+    auto_approval = _auto_approval(caller)
+    if auto_approval and hold:
         # Auto-approve lands what a machine can vouch for. A licence that forbids
         # redistribution, or personal data in a document, needs a person to say yes.
         _notify(f"New {kind} contribution HELD for review despite auto-approve, from "
@@ -3114,7 +3136,7 @@ def submit(kind: str, manifest, caller: identity.Caller | None = None) -> dict:
                           "next": ("test it now — only you and reviewers can see it; it goes "
                                    "live when a reviewer approves it, and contribute_status "
                                    "shows the decision")})
-    if get_settings().grp_auto_approve:
+    if auto_approval:
         # A live session: land it now, and let the record, the reply and the
         # citation all say that no human reviewed it. Landing failure leaves it
         # staged for a reviewer rather than pretending.
@@ -3128,8 +3150,8 @@ def submit(kind: str, manifest, caller: identity.Caller | None = None) -> dict:
                                               "left staged for a reviewer"})
         rec = store.update_contribution(ident, {
             "status": "approved", "landing": landing, "reviewer_id": "auto-approve",
-            "reviewer_label": "auto-approve (GRP_AUTO_APPROVE on — no human reviewed this)",
-            "decision_note": "auto-approved: this deployment lands contributions without review",
+            "reviewer_label": f"auto-approve ({auto_approval[0]} — no human reviewed this)",
+            "decision_note": f"auto-approved: {auto_approval[1]}",
             "preview": _landed_preview(rec.get("preview"))})
         _authz_lifecycle("approve", ident)
         _notify(f"New {kind} contribution AUTO-APPROVED for {caller.label}: "

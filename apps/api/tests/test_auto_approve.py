@@ -29,3 +29,27 @@ def test_the_weights_picker_tells_the_truth_under_either_switch(monkeypatch, log
     assert "auto-approves" in weights_ui.payload()["note"]
     monkeypatch.setattr(get_settings(), "grp_auto_approve", False)
     assert "once a reviewer approves" in weights_ui.html()
+
+
+def test_the_trusted_contributor_role_decides_only_with_auto_approve_off(monkeypatch):
+    """Auto-approve on lands everyone's; off, the role lands its holder's only, and a store
+    that does not answer, or no store, trusts nobody."""
+    from app import authz
+    from app.contrib import identity
+    owner = identity.Caller("user_owner", "owner@hub.test", False, "bound")
+    other = identity.Caller("user_other", "other@hub.test", False, "bound")
+    monkeypatch.setattr(get_settings(), "grp_auto_approve", True)
+    assert staging._auto_approval(other)[0] == "GRP_AUTO_APPROVE on"
+    monkeypatch.setattr(get_settings(), "grp_auto_approve", False)
+    monkeypatch.setattr(authz, "enabled", lambda: True)
+    monkeypatch.setattr(authz, "check", lambda user, relation, obj: (user, relation, obj) == (
+        "user:user_owner", "trusted_contributor", authz.PLATFORM))
+    assert staging._auto_approval(owner)[0] == "trusted contributor"
+    assert staging._auto_approval(other) is None
+
+    def down(*args):
+        raise authz.AuthzUnavailable("the store did not answer")
+    monkeypatch.setattr(authz, "check", down)
+    assert staging._auto_approval(owner) is None
+    monkeypatch.setattr(authz, "enabled", lambda: False)
+    assert staging._auto_approval(owner) is None

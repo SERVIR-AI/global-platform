@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 import yaml
 
-from app import authz
+from app import authz, store
 from app.config import get_settings
 from app.contrib import identity, staging
 from app.geo import tiffs
@@ -250,6 +250,25 @@ def test_an_operator_grants_and_takes_the_trusted_contributor_role(env):
     assert authz.main(["role", "trusted_contributor", "user_a1"]) == 0 and authz.check(*who)
     assert authz.main(["role", "trusted_contributor", "user_a1", "--remove"]) == 0
     assert authz.check(*who) is False
+
+
+def test_a_trusted_contributors_upload_lands_without_review(env, file_host, log):
+    """With auto-approve off, the trusted_contributor role lands its holder's upload at once and
+    says no human reviewed it; anyone else's waits, and so does a licence that forbids
+    redistribution, whoever sends it."""
+    authz.write([("user:user_owner", "trusted_contributor", authz.PLATFORM)])
+    up = _submit(file_host)
+    log("OUTPUT", {k: up.get(k) for k in ("status", "reviewer_label", "decision_note")})
+    assert up["status"] == "approved", up
+    assert up["reviewer_label"] == "auto-approve (trusted contributor — no human reviewed this)"
+    assert store.load_contribution(up["contribution_id"])["status"] == "approved"
+    assert _sees(A2)
+    url = _serve_tif(file_host, "a1.tif")
+    other = _as(A1, lambda: staging.submit("raster", _manifest(url, layer="hazard_toyheat2"), A1))
+    assert other["status"] == "staged", other
+    held = _submit(file_host, name="held.tif", layer="hazard_toyheat3",
+                   license="Proprietary, no redistribution")
+    assert held["status"] == "staged" and held["review"].startswith("HELD FOR A HUMAN REVIEWER")
 
 
 def test_the_model_file_and_the_json_agree():
