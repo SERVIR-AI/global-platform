@@ -9,7 +9,7 @@ type platform
   relations
     define operator: [user]
     define reviewer: [user] or operator
-    define contributor: [user, user:*, hub#member] or operator
+    define contributor: [user, user:*, hub#member] or operator or trusted_contributor
     define trusted_contributor: [user, hub#member]
 
 type hub

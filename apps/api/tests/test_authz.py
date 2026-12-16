@@ -243,13 +243,19 @@ def test_with_the_store_off_sharing_is_declined_in_words(env, file_host, monkeyp
     assert A2.may_view("anything") is True
 
 
-def test_an_operator_grants_and_takes_the_trusted_contributor_role(env):
-    """The role command offers every platform role in the model, trusted_contributor among them."""
-    who = ("user:user_a1", "trusted_contributor", authz.PLATFORM)
-    assert authz.check(*who) is False
-    assert authz.main(["role", "trusted_contributor", "user_a1"]) == 0 and authz.check(*who)
+def test_an_operator_grants_the_trusted_contributor_role_to_a_person_or_a_hub(env):
+    """The role command writes the role for a sign-in id or for a hub's members, and takes it
+    away; holding it also makes one a contributor when nobody else is given that role."""
+    authz.delete(list(authz.BASELINE))
+    trusted = ("user:user_a1", "trusted_contributor", authz.PLATFORM)
+    assert not authz.check(*trusted)
+    assert not authz.may_contribute(A1)
+    assert authz.main(["role", "trusted_contributor", "user_a1"]) == 0
+    assert authz.check(*trusted) and authz.may_contribute(A1)
     assert authz.main(["role", "trusted_contributor", "user_a1", "--remove"]) == 0
-    assert authz.check(*who) is False
+    assert not authz.check(*trusted)
+    assert authz.main(["role", "trusted_contributor", "hub:mekong#member"]) == 0
+    assert authz.check(*trusted) and not authz.check("user:user_a2", "trusted_contributor", authz.PLATFORM)
 
 
 def test_a_trusted_contributors_upload_lands_without_review(env, file_host, log):

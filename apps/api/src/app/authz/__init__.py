@@ -106,7 +106,7 @@ def model_json() -> dict:
         {"type": "anon"},
         {"type": "platform",
          "relations": {"operator": _this(), "reviewer": _union(_this(), "operator"),
-                       "contributor": _union(_this(), "operator"),
+                       "contributor": _union(_this(), "operator", "trusted_contributor"),
                        "trusted_contributor": _this()},
          "metadata": {"relations": {"operator": _types("user"), "reviewer": _types("user"),
                                     "contributor": _types("user", "user:*", "hub#member"),
@@ -496,7 +496,8 @@ def main(argv=None) -> int:
     r = sub.add_parser("role", help="give or take a platform role")
     platform = next(t for t in model_json()["type_definitions"] if t["type"] == "platform")
     r.add_argument("role", choices=sorted(platform["relations"]))
-    r.add_argument("user", help="a sign-in id; '*' with contributor means everyone who is signed in")
+    r.add_argument("user", help="a sign-in id; hub:<id>#member for every member of a hub; '*' "
+                                "with contributor means everyone who is signed in")
     r.add_argument("--remove", action="store_true")
     h = sub.add_parser("hub", help="hub membership")
     h.add_argument("hub")
@@ -527,7 +528,7 @@ def main(argv=None) -> int:
     elif a.cmd == "model":
         print(json.dumps(model_json(), indent=2))
     elif a.cmd == "role":
-        item = [(f"user:{a.user}", a.role, PLATFORM)]
+        item = [(_as_user(a.user), a.role, PLATFORM)]
         n = delete(item) if a.remove else write(item)
         print(json.dumps({"changed": n, "tuples": tuples(PLATFORM)}))
     elif a.cmd == "hub":
