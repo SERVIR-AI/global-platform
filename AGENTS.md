@@ -22,6 +22,8 @@ Answers:
 - **Domain pack**: one subject the platform answers about: food security, risk, land cover or a contributed one.
   Write it out, as in `domain_pack_id`.
   The tools' `pack` parameter and the stored `pack` field name a domain pack.
+  The `app/packs/` package, its `packs_ext` folder, and the registry `PACKS` in `app/mcp/packs.py` (`app/mcp/pack_registry.py` once #101 moves it) keep `pack`, as the one named exception: contributed packs live in the package and import from it, and the registry keeps the package's word.
+  Other names in the code that mean a domain pack, such as `choices_by_pack`, are renamed in the packs pass.
 - **Report**: the saved result of checking one draft against its evidence pack.
 - **Receipt**: the saved proof of one answer, which ties the question, the evidence pack and the report together.
 - **Answer gate** and **contribution gate**: the checks on a draft and on a submission.
@@ -44,7 +46,7 @@ Data:
   Its id is its `dataset`, as in the tool's parameter.
 - **Record**: one line of data that a feed returns.
 - **Row**: the platform's own entry for one thing it serves.
-  Say which kind when two are in reach: `feed_row`, `layer_row`, `pack_row`.
+  Say which kind when two are in reach: `feed_row`, `layer_row`, `domain_pack_row`.
 - **Corpus**: a domain pack's documents, which `corpus_search` reads.
 - **Store**: the database, and nothing else.
 
