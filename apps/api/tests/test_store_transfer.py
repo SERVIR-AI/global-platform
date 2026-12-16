@@ -3,6 +3,9 @@ one moment of the source; a second run copies only what is new and replaces what
 destination newer than the source is refused; and the comparison finds every difference."""
 import os
 import re
+import sqlite3
+import subprocess
+import sys
 
 import pytest
 
@@ -187,3 +190,44 @@ def test_sqlite_to_postgres_and_back_keeps_every_row(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "_db", lambda: postgres)
     assert store.load_contribution(contribution)["status"] == "approved"
     assert store.job("j1")["created"] == 1765800000.123456
+
+
+def test_the_command_line_copies_compares_and_says_so(tmp_path, monkeypatch, capsys):
+    _fill(_sqlite(tmp_path / "from.db"), monkeypatch)
+    source, to = str(tmp_path / "from.db"), tmp_path / "to.db"
+    assert transfer.main(["--from", source, "--to", str(to)]) == 0
+    assert "the destination matches the source" in capsys.readouterr().out
+    assert to.stat().st_mode & 0o777 == 0o600
+    _sqlite(to).run("DELETE FROM people")
+    before = to.read_bytes()
+    assert transfer.main(["--from", source, "--to", str(to), "--compare-only"]) == 1
+    assert "people: 1 rows, 1 missing at the destination" in capsys.readouterr().out and to.read_bytes() == before
+    command = subprocess.run([sys.executable, "-m", "app.store.transfer", "--from", source, "--to", str(to)],
+                             capture_output=True, text=True, timeout=120)
+    assert command.returncode == 0 and "people: 1 rows, the same on both sides" in command.stdout
+
+
+def test_the_command_line_refuses_without_writing_or_printing_a_password(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(db, "BUSY_S", 0.2)
+    _fill(_sqlite(tmp_path / "from.db"), monkeypatch)
+    source, notes = str(tmp_path / "from.db"), tmp_path / "notes.db"
+    con = sqlite3.connect(notes)
+    con.execute("CREATE TABLE notes (id TEXT PRIMARY KEY)")
+    con.commit()
+    con.close()
+    for to, says in ((str(tmp_path / ".." / tmp_path.name / "from.db"), "refused: --from and --to name the same"),
+                     (str(notes), "holds tables that are not the store's: ['notes']"),
+                     (str(tmp_path / "no folder" / "to.db"), "failed: [Errno 2]"),
+                     ("postgresql://grp:secret@127.0.0.1:1/grp", "could not connect to the Postgres database grp on "
+                                                                "127.0.0.1:1"),
+                     ("postgresql://grp:p@ssw0rd@127.0.0.1:1/grp", "the database URL does not parse"),
+                     ("postgresql://grp:pa%zzss@127.0.0.1:1/grp", "the database URL does not parse"),
+                     ("PostgreSQL://grp:s3cret@127.0.0.1:1/grp", "a SQLite file or a postgresql:// URL")):
+        assert transfer.main(["--from", source, "--to", to]) == 2
+        printed = capsys.readouterr()
+        assert says in printed.err, printed.err
+        assert not any(word in printed.out + printed.err for word in ("secret", "ssw0rd", "zzss", "s3cret"))
+    assert _sqlite(notes, read_only=True).run("SELECT name FROM sqlite_master WHERE type = 'table'") == [("notes",)]
+    assert transfer.main(["--from", str(tmp_path / "none.db"), "--to", str(tmp_path / "to.db")]) == 2
+    assert transfer.main(["--from", source, "--to", str(tmp_path / "unmade.db"), "--compare-only"]) == 2
+    assert not (tmp_path / "none.db").exists() and not (tmp_path / "unmade.db").exists()

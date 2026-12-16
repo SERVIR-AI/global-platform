@@ -4,18 +4,29 @@ Packs, reports and receipts are append-only, so the destination gets the rows it
 second run copies only what is new; the other tables are replaced, together in one transaction.
 A destination holding packs, reports, receipts or contributions that the source lacks has served
 since the source was taken, and the copy is refused. Nothing else may write to the destination
-meanwhile."""
+meanwhile.
+
+    python -m app.store.transfer --from SOURCE --to DESTINATION [--compare-only]
+
+Each is a SQLite file or a postgresql:// URL. Keep the password out of the URL (PGPASSWORD or
+~/.pgpass), since other users of the host can read a command line, and run it as the server's
+user, since reading a SQLite file can leave its WAL's side files beside it. Exit 0: the
+destination matches the source; 1: it does not; 2: refused or failed."""
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
+import sys
 import time
 from dataclasses import dataclass
+from functools import partial
+from pathlib import Path
 from typing import Callable
 
-from . import _TABLES as _APPEND_ONLY
-from .db import Adapter, StoreError, Tx
+from . import _TABLES as _APPEND_ONLY, MIGRATIONS
+from .db import Adapter, Postgres, Sqlite, StoreError, Tx
 
 ROWS_PER_READ = 100                                     # one pack can hold several MB
 _NEVER_DELETED = (*_APPEND_ONLY, "contributions")       # no statement in the store deletes these
@@ -140,3 +151,53 @@ def copy_store(source: Adapter, destination: Adapter, *, compare_only: bool = Fa
     with source.snapshot() as view:
         written = {} if compare_only else _copy(view, destination, layout, print_line)
         return written, [_compare(view, destination, table, *layout[table]) for table in layout]
+
+
+_POSTGRES_URL = ("postgresql://", "postgres://")
+
+
+def _open(name: str, read_only: bool) -> Adapter:
+    if name.startswith(_POSTGRES_URL):
+        return Postgres(name, MIGRATIONS / "postgres", read_only=read_only)
+    if "://" in name:                           # not echoed: a URL can hold a password
+        raise CopyRefused("a database is a SQLite file or a postgresql:// URL")
+    path = Path(name).expanduser().resolve()
+    return Sqlite(lambda: path, MIGRATIONS / "sqlite", read_only=read_only)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m app.store.transfer",
+                                     description="Copy the store to another database, then compare the two.")
+    parser.add_argument("--from", dest="source", required=True, help="a SQLite file or a postgresql:// URL, only read")
+    parser.add_argument("--to", dest="destination", required=True, help="a SQLite file or a postgresql:// URL")
+    parser.add_argument("--compare-only", action="store_true", help="compare the two and write nothing")
+    args = parser.parse_args(argv)
+    print_line, start = partial(print, flush=True), time.monotonic()
+    try:
+        source, destination = _open(args.source, read_only=True), _open(args.destination, read_only=True)
+        if source.location() == destination.location():
+            raise CopyRefused(f"--from and --to name the same database, {source.location()}")
+        if not args.compare_only:
+            new_file = not args.destination.startswith(_POSTGRES_URL) and not Path(args.destination).expanduser().exists()
+            if not new_file and (foreign := set(_tables(destination)) - set(_tables(source))):
+                raise CopyRefused(f"{destination.location()} holds tables that are not the store's: {sorted(foreign)}")
+            if new_file:
+                Path(args.destination).expanduser().touch(mode=0o600)   # it will hold contributors' e-mail addresses
+            destination = _open(args.destination, read_only=False)
+        print_line(f"from {source.location()} to {destination.location()}"
+                   + (", comparing only" if args.compare_only else ""))
+        _, comparisons = copy_store(source, destination, compare_only=args.compare_only, print_line=print_line)
+    except Exception as exc:
+        print(f"{'refused' if isinstance(exc, CopyRefused) else 'failed'}: {exc}", file=sys.stderr)
+        return 2
+    for c in comparisons:
+        print_line(f"{c.table}: {c.rows:,} rows, " + ("the same on both sides" if c.same else
+                   f"{c.missing:,} missing at the destination, {c.extra:,} extra there, {c.different:,} different"))
+    mismatched = [c.table for c in comparisons if not c.same]
+    print_line(f"done in {time.monotonic() - start:.1f} s: "
+               + (f"MISMATCH in {', '.join(mismatched)}" if mismatched else "the destination matches the source"))
+    return 1 if mismatched else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
