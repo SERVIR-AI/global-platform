@@ -1,9 +1,13 @@
 """X3: pack scaffold + doctor — the contribution gate for whole domain packs."""
 
+import importlib.util
+import re
+from pathlib import Path
+
 import pytest
 
 from app.contrib import packdev
-from app.mcp import packs
+from app.mcp import assemble, packs
 
 
 def _spec(gather=None, **over):
@@ -81,9 +85,10 @@ def test_doctor_names_unknown_packs_and_load_errors(monkeypatch, log):
     assert any("SyntaxError: boom" in f for f in out2["failures"])
 
 
-def test_ext_loader_records_errors_instead_of_crashing(tmp_path, monkeypatch, log):
+def test_ext_loader_records_errors_instead_of_crashing(tmp_path, monkeypatch, caplog, log):
     """The real loader against a scratch package dir: a SPEC-less module, a
-    syntax error, and a collision all record errors; a good module registers."""
+    syntax error, and a collision all record errors and are named in the log; a good
+    module registers."""
     (tmp_path / "no_spec.py").write_text("x = 1\n")
     (tmp_path / "broken.py").write_text("def (\n")
     (tmp_path / "shadow.py").write_text("SPEC = {'id': 'risk'}\n")
@@ -95,7 +100,9 @@ def test_ext_loader_records_errors_instead_of_crashing(tmp_path, monkeypatch, lo
         "        'default_focus': lambda t: ''}\n")
     import app.packs.packs_ext as ext
     monkeypatch.setattr(ext, "__path__", [str(tmp_path)])
+    monkeypatch.setattr(packs, "_OLD_EXT_FOLDER", tmp_path / "old")
     monkeypatch.setattr(packs, "EXT_ERRORS", {})
+    monkeypatch.setattr(packs, "EXT_PACKS", {})
     saved = dict(packs.PACKS)
     try:
         packs._load_ext_packs()
@@ -103,8 +110,62 @@ def test_ext_loader_records_errors_instead_of_crashing(tmp_path, monkeypatch, lo
         assert packs.EXT_ERRORS["no_spec"] == "module has no SPEC dict"
         assert "SyntaxError" in packs.EXT_ERRORS["broken"]
         assert "cannot shadow" in packs.EXT_ERRORS["shadow"]
-        assert "goodpack" in packs.PACKS
+        assert "goodpack" in packs.PACKS and packs.EXT_PACKS == {"goodpack": "good"}
+        assert [r.getMessage() for r in caplog.records] == [
+            f"contributed pack not loaded: {name}: {why}" for name, why in packs.EXT_ERRORS.items()]
         assert packs.PACKS["risk"] is saved["risk"]          # untouched by shadow
     finally:
         packs.PACKS.clear()
         packs.PACKS.update(saved)
+
+
+def test_a_pack_left_in_the_old_folder_is_named_in_the_log(tmp_path, monkeypatch, caplog, log):
+    """Nothing reads app/packs_ext any more, so the log is the only place its absence shows."""
+    (tmp_path / "__init__.py").write_text("")
+    (tmp_path / "river_levels.py").write_text("SPEC = {}\n")
+    import app.packs.packs_ext as ext
+    monkeypatch.setattr(ext, "__path__", [])
+    monkeypatch.setattr(packs, "_OLD_EXT_FOLDER", tmp_path)
+    monkeypatch.setattr(packs, "EXT_ERRORS", {})
+    packs._load_ext_packs()
+    said = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    log("OUTPUT", said)
+    assert len(said) == 1
+    assert "river_levels.py" in said[0] and "move it to app/packs/packs_ext" in said[0]
+
+
+@pytest.mark.parametrize("line, missing", [
+    ("import app.graph.geo.tiffs", "No module named 'app.graph.geo"),
+    ("from app.mcp import feeds", "cannot import name 'feeds' from 'app.mcp'")])
+def test_a_pack_that_imports_a_moved_module_declines(line, missing, monkeypatch, caplog, log):
+    """A pack may import inside gather(), where the loader cannot see it fail. The log keeps the traceback."""
+    def gather(target, focus, trace, extras):
+        exec(line)
+    monkeypatch.setitem(packs.PACKS, "moved", _spec(gather=gather))
+    out = assemble.assemble(pack="moved", place="siteA")
+    log("OUTPUT", out["note"])
+    assert out["status"] == "declined" and missing in out["note"]
+    assert "__init__.py" not in out["note"]                 # no path on the server
+    assert [r.exc_info[0] for r in caplog.records if r.exc_info] in ([ImportError], [ModuleNotFoundError])
+
+
+def test_a_built_in_pack_that_cannot_import_is_an_error_in_the_log(monkeypatch, caplog):
+    """For a contributed pack it may be a moved module, a warning; for a built-in one a dependency
+    is missing on the server, an error."""
+    def gather(target, focus, trace, extras):
+        import a_module_this_server_lacks  # noqa: F401
+    monkeypatch.setitem(packs.PACKS, "moved", _spec(gather=gather))
+    monkeypatch.setattr(packs, "EXT_PACKS", {"moved": "moved"})
+    assert assemble.assemble(pack="moved", place="siteA")["status"] == "declined"
+    monkeypatch.setattr(packs, "EXT_PACKS", {})
+    assert assemble.assemble(pack="moved", place="siteA")["status"] == "declined"
+    assert [r.levelname for r in caplog.records if r.exc_info] == ["WARNING", "ERROR"]
+
+
+def test_every_new_path_in_the_runbook_is_a_module(log):
+    """The table a declined pack's author is sent to."""
+    page = (Path(__file__).resolve().parents[3] / "apps/web/public/runbook/index.html").read_text()
+    table = page.split('<table id="moved-modules">')[1].split("</table>")[0]
+    new = re.findall(r"</code></td><td><code>([\w.]+)</code></td></tr>", table)
+    log("OUTPUT", new)
+    assert len(new) > 10 and [m for m in new if importlib.util.find_spec(m) is None] == []

@@ -14,7 +14,12 @@ same discipline as registry.pack_manifest's local import.
 
 from __future__ import annotations
 
+import logging
+from pathlib import Path
+
 from . import budget
+
+log = logging.getLogger(__name__)
 
 
 def _gather_food_security(target: dict, focus: str, trace: list,
@@ -890,18 +895,28 @@ def _lc_usage_notes() -> str:
             "declares; change between two years includes classifier disagreement, so read "
             f"trends over several years. {acc}")
 
-# Load errors from dropped-in pack modules, surfaced by doctor and capabilities —
+# Load errors from dropped-in pack modules, in the server's log at start-up and in the doctor —
 # a broken contribution must be visible, never a silent absence or a dead server.
 EXT_ERRORS: dict[str, str] = {}
+# The contributed packs that loaded, by id, with their module's name; every other pack is built in.
+EXT_PACKS: dict[str, str] = {}
+
+# Where contributed packs were read from until 23 November 2026.
+_OLD_EXT_FOLDER = Path(__file__).resolve().parents[1] / "packs_ext"
 
 
 def _load_ext_packs() -> None:
     """Merge app.packs.packs_ext.<id> modules (each exporting SPEC) into PACKS.
     Contributed packs are droppable files, like declarative feeds. A module that
-    fails to import or collides records an error and is skipped."""
+    fails to import or collides records an error and is skipped. The log names it,
+    and each file still in the old folder."""
     import importlib
     import pkgutil
 
+    for path in sorted(_OLD_EXT_FOLDER.glob("*.py")):
+        if path.name != "__init__.py":
+            log.warning("contributed pack not loaded: %s is in the old folder; move it to "
+                        "app/packs/packs_ext and check its imports (runbook, section E)", path)
     try:
         from ..packs import packs_ext
     except ImportError:
@@ -920,8 +935,11 @@ def _load_ext_packs() -> None:
                                     "pack — contributed packs cannot shadow")
                 continue
             PACKS[pack_id] = {k: v for k, v in spec.items() if k != "id"}
+            EXT_PACKS[pack_id] = name
         except Exception as exc:                    # never crash the server for one bad module
             EXT_ERRORS[name] = f"{type(exc).__name__}: {exc}"
+    for name, why in EXT_ERRORS.items():
+        log.warning("contributed pack not loaded: %s: %s", name, why)
 
 
 _load_ext_packs()

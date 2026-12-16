@@ -94,3 +94,15 @@ def test_pack_removal_only_touches_contributions(log):
     out = removal.remove_pack("risk")
     log("OUTPUT", out["failures"][0][:70])
     assert out["status"] == "declined" and "built-in" in out["failures"][0]
+
+
+def test_a_contributed_pack_is_removed_whatever_its_file_is_called(tmp_path, monkeypatch):
+    """The loader records each contributed pack's module; remove-pack follows that record."""
+    import app.packs.packs_ext as ext
+    from app.mcp import packs
+    (tmp_path / "tides.py").write_text("SPEC = {}\n")
+    monkeypatch.setattr(ext, "__path__", [str(tmp_path)])
+    monkeypatch.setitem(packs.PACKS, "coastal-tides", {})
+    monkeypatch.setattr(packs, "EXT_PACKS", {"coastal-tides": "tides"})
+    out = removal.remove_pack("coastal-tides")
+    assert out["status"] == "removed" and not (tmp_path / "tides.py").exists()
