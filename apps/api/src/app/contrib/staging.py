@@ -2673,22 +2673,26 @@ def _unland_method(rec: dict) -> dict:
 
 _KINDS = {
     "document": {"what": "a PDF, DOCX or TXT report or a Google Doc, for a pack's library",
+                 "lands_on_trust": True,
                  "validate": _validate_document, "prepare": _prepare_document,
                  "stage": _stage_document, "land": _land_document,
                  "retire": _retire_document, "unland": _unland_document,
                  "fields": DOCUMENT_FIELDS, "said_as": ("document", "library", "publication"),
                  "title": lambda m: str(m.get("title") or "untitled document")},
     "table": {"what": "a CSV of values, as a link or the text itself",
+              "lands_on_trust": True,
               "validate": _validate_table, "prepare": _prepare_table,
               "stage": _stage_table, "land": _land_table, "retire": _retire_table,
               "unland": _unland_feed, "fields": TABLE_FIELDS, "said_as": ("table", "csv"),
               "title": lambda m: f"{m.get('title') or 'untitled table'} ({m.get('dataset')})"},
     "feed": {"what": "a live API, index series or map service",
+             "lands_on_trust": True,
              "validate": _validate_feed, "prepare": _prepare_feed,
              "stage": _stage_feed, "land": _land_feed, "retire": _retire_feed,
              "unland": _unland_feed, "fields": FEED_FIELDS, "said_as": ("feed", "api"),
              "title": lambda m: f"{m.get('title') or 'untitled feed'} ({m.get('dataset')})"},
     "raster": {"what": "a GeoTIFF or GDAL-readable grid: a hazard, class, measure or population layer",
+               "lands_on_trust": True,
                "validate": _validate_raster, "prepare": _prepare_raster,
                "stage": _stage_raster, "land": _land_raster, "retire": _retire_raster,
                "unland": _unland_raster, "fields": RASTER_FIELDS,
@@ -2697,6 +2701,7 @@ _KINDS = {
                "preview": lambda m, p: _preview_raster(m, p),
                "title": lambda m: f"{m.get('title') or 'untitled layer'} ({m.get('layer')})"},
     "vector": {"what": "points, lines or polygons: sites, rivers, boundaries, an official map",
+               "lands_on_trust": True,
                "validate": _validate_vector, "prepare": _prepare_vector,
                "stage": _stage_vector, "land": _land_vector, "retire": _retire_vector,
                "unland": _unland_vector, "fields": VECTOR_FIELDS,
@@ -2878,14 +2883,15 @@ def _auto_approval(caller: identity.Caller, kind: str) -> tuple[str, str] | None
     """Why this submission lands without a reviewer, as (label, note), or None.
 
     GRP_AUTO_APPROVE lands everyone's. The trusted_contributor role in the authorization
-    store lands one person's or one hub's data, but not a kind whose row says
-    `lands_on_trust: False` (weights, methods and corrections change what every caller
-    gets). A store that does not answer trusts nobody. `_needs_a_human` holds either way."""
+    store lands one person's or one hub's, of the kinds whose row says `lands_on_trust: True`
+    (data); a kind whose row does not say so waits for a reviewer, so a new kind waits until
+    someone decides. A store that does not answer trusts nobody. `_needs_a_human` holds
+    either way."""
     from .. import authz
     from ..config import get_settings
     if get_settings().grp_auto_approve:
         return "GRP_AUTO_APPROVE on", "this deployment lands contributions without review"
-    if not _KINDS[kind].get("lands_on_trust", True) or not authz.enabled():
+    if not _KINDS[kind].get("lands_on_trust", False) or not authz.enabled():
         return None
     try:
         trusted = authz.check(authz.user_key(caller), "trusted_contributor", authz.PLATFORM)

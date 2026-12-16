@@ -31,6 +31,20 @@ def test_the_weights_picker_tells_the_truth_under_either_switch(monkeypatch, log
     assert "once a reviewer approves" in weights_ui.html()
 
 
+def test_a_kind_lands_on_trust_only_when_its_row_says_so(monkeypatch):
+    """A kind added without that decision waits for a reviewer, even from a holder of the role."""
+    from app import authz
+    from app.contrib import identity
+    owner = identity.Caller("user_owner", "owner@hub.test", False, "bound")
+    monkeypatch.setattr(get_settings(), "grp_auto_approve", False)
+    monkeypatch.setattr(authz, "enabled", lambda: True)
+    monkeypatch.setattr(authz, "check", lambda *args: True)
+    undecided = {k: v for k, v in staging._KINDS["raster"].items() if k != "lands_on_trust"}
+    monkeypatch.setitem(staging._KINDS, "new_kind", undecided)
+    assert staging._auto_approval(owner, "raster")[0] == "trusted contributor"
+    assert staging._auto_approval(owner, "new_kind") is None
+
+
 def test_the_trusted_contributor_role_decides_only_with_auto_approve_off(monkeypatch):
     """Auto-approve on lands everyone's; off, the role lands its holder's data, never weights,
     methods or corrections, and a store that does not answer, or no store, trusts nobody."""
@@ -46,7 +60,7 @@ def test_the_trusted_contributor_role_decides_only_with_auto_approve_off(monkeyp
         "user:user_owner", "trusted_contributor", authz.PLATFORM))
     assert staging._auto_approval(owner, "raster")[0] == "trusted contributor"
     assert staging._auto_approval(other, "raster") is None
-    assert [k for k in staging.KINDS if staging._auto_approval(owner, k) is None] == [
+    assert [k for k in staging._KINDS if staging._auto_approval(owner, k) is None] == [
         "weights", "amend", "method"]
 
     def down(*args):
