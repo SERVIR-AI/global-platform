@@ -206,6 +206,15 @@ def test_the_database_lists_its_tables_and_their_columns(fresh):
     assert adapter.run(adapter.list_columns, ("no_such_table",)) == []
 
 
+def test_a_snapshot_reads_the_database_as_it_was_at_its_first_read(fresh):
+    store.save_pack({"pack": "risk"})
+    with store._db().snapshot() as view:
+        assert view.run("SELECT COUNT(*) FROM packs") == [(1,)]
+        store.save_pack({"pack": "risk"})                             # written meanwhile, and committed
+        assert view.run("SELECT COUNT(*) FROM packs") == [(1,)]
+    assert store.counts()["packs"] == 2
+
+
 def test_a_bad_statement_is_an_error_not_busy(fresh):
     with pytest.raises(store.StoreError) as raised:
         store._db().run("SELECT no_such_column FROM packs")
