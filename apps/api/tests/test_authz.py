@@ -277,6 +277,22 @@ def test_a_trusted_contributors_upload_lands_without_review(env, file_host, log)
     assert held["status"] == "staged" and held["review"].startswith("HELD FOR A HUMAN REVIEWER")
 
 
+def test_a_trusted_contributor_corrects_their_own_record_at_once_and_no_one_elses(env, file_host, log):
+    """The holder's correction of their own layer lands; a reviewer who also holds the role
+    corrects someone else's layer and it waits for a second person."""
+    authz.write([("user:user_owner", "trusted_contributor", authz.PLATFORM),
+                 ("user:user_rev", "trusted_contributor", authz.PLATFORM)])
+    assert _submit(file_host)["status"] == "approved"
+    fix = {"layer": "hazard_toyheat", "fields": {"description": "toy, corrected"},
+           "rationale": "the description named the wrong institute"}
+    own = _as(OWNER, lambda: staging.submit("amend", fix, OWNER))
+    log("OUTPUT", {k: own.get(k) for k in ("status", "review", "problems")})
+    assert own["status"] == "approved", own
+    theirs = dict(fix, fields={"description": "changed by a reviewer"})
+    other = _as(REVIEWER, lambda: staging.submit("amend", theirs, REVIEWER))
+    assert other["status"] == "staged", other
+
+
 def test_the_model_file_and_the_json_agree():
     """model.fga is the readable twin of what the server loads: same types, relations."""
     import re

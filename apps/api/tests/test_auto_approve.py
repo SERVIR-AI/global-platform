@@ -46,8 +46,8 @@ def test_a_kind_lands_on_trust_only_when_its_row_says_so(monkeypatch):
 
 
 def test_the_trusted_contributor_role_decides_only_with_auto_approve_off(monkeypatch):
-    """Auto-approve on lands everyone's; off, the role lands its holder's data, never weights,
-    methods or corrections, and a store that does not answer, or no store, trusts nobody."""
+    """Auto-approve on lands everyone's; off, the role lands its holder's contributions but not
+    weights, and a store that does not answer, or no store, trusts nobody."""
     from app import authz
     from app.contrib import identity
     owner = identity.Caller("user_owner", "owner@hub.test", False, "bound")
@@ -61,7 +61,7 @@ def test_the_trusted_contributor_role_decides_only_with_auto_approve_off(monkeyp
     assert staging._auto_approval(owner, "raster")[0] == "trusted contributor"
     assert staging._auto_approval(other, "raster") is None
     assert [k for k in staging._KINDS if staging._auto_approval(owner, k) is None] == [
-        "weights", "amend", "method"]
+        "weights", "amend"]          # a correction needs a layer the caller contributed
 
     def down(*args):
         raise authz.AuthzUnavailable("the store did not answer")
@@ -70,3 +70,21 @@ def test_the_trusted_contributor_role_decides_only_with_auto_approve_off(monkeyp
     monkeypatch.setattr(authz, "check", lambda *args: True)
     monkeypatch.setattr(authz, "enabled", lambda: False)
     assert staging._auto_approval(owner, "raster") is None
+
+
+def test_the_role_lands_a_correction_only_of_the_holders_own_record(monkeypatch):
+    """A reviewer may correct anyone's record; holding the role too, that correction still waits
+    for a second person, while the holder's correction of their own record lands."""
+    from app import authz
+    from app.contrib import identity
+    owner = identity.Caller("user_owner", "owner@hub.test", False, "bound")
+    monkeypatch.setattr(get_settings(), "grp_auto_approve", False)
+    monkeypatch.setattr(authz, "enabled", lambda: True)
+    monkeypatch.setattr(authz, "check", lambda *args: True)
+    monkeypatch.setattr(staging, "_amend_target", lambda layer: ("raster", {}) if layer else None)
+    monkeypatch.setattr(staging, "_layer_contributor",
+                        lambda layer, kind: "user_owner" if layer == "mine" else "user_else")
+    assert staging._auto_approval(owner, "amend", {"layer": "mine"})[0] == "trusted contributor"
+    assert staging._auto_approval(owner, "amend", {"layer": "theirs"}) is None
+    assert staging._auto_approval(owner, "method")[0] == "trusted contributor"
+    assert staging._auto_approval(owner, "weights") is None
