@@ -142,9 +142,11 @@ def assemble(country: str | None = None, crop: str | None = None,
     except MissingAPIKey as exc:
         return declined(f"embedding key missing: {exc}", coverage=False)
     except ImportError as exc:
-        # A contributed pack may import a module that has moved. A failed `from x import y` ends its
-        # message with the file's path on this server: that goes to the log, not into the reply.
-        log.warning("pack %s cannot import a module", pack_id_name, exc_info=True)
+        # A contributed pack may import a module that has moved; a built-in one is missing a
+        # dependency on this server, an error. A failed `from x import y` ends its message with
+        # the file's path on this server: that goes to the log, not into the reply.
+        log.log(logging.WARNING if pack_id_name in packs.EXT_PACKS else logging.ERROR,
+                "pack %s cannot import a module", pack_id_name, exc_info=True)
         return declined(f"pack {pack_id_name!r} cannot run: {str(exc).split(' (')[0]}. If the module "
                         "moved, the runbook (section E) has its new path; if not, it has to be "
                         "installed on the server.", coverage=False)

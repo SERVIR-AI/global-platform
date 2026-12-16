@@ -102,6 +102,7 @@ def test_ext_loader_records_errors_instead_of_crashing(tmp_path, monkeypatch, ca
     monkeypatch.setattr(ext, "__path__", [str(tmp_path)])
     monkeypatch.setattr(packs, "_OLD_EXT_FOLDER", tmp_path / "old")
     monkeypatch.setattr(packs, "EXT_ERRORS", {})
+    monkeypatch.setattr(packs, "EXT_PACKS", {})
     saved = dict(packs.PACKS)
     try:
         packs._load_ext_packs()
@@ -109,7 +110,7 @@ def test_ext_loader_records_errors_instead_of_crashing(tmp_path, monkeypatch, ca
         assert packs.EXT_ERRORS["no_spec"] == "module has no SPEC dict"
         assert "SyntaxError" in packs.EXT_ERRORS["broken"]
         assert "cannot shadow" in packs.EXT_ERRORS["shadow"]
-        assert "goodpack" in packs.PACKS
+        assert "goodpack" in packs.PACKS and packs.EXT_PACKS == {"goodpack": "good"}
         assert [r.getMessage() for r in caplog.records] == [
             f"contributed pack not loaded: {name}: {why}" for name, why in packs.EXT_ERRORS.items()]
         assert packs.PACKS["risk"] is saved["risk"]          # untouched by shadow
@@ -146,6 +147,19 @@ def test_a_pack_that_imports_a_moved_module_declines(line, missing, monkeypatch,
     assert out["status"] == "declined" and missing in out["note"]
     assert "__init__.py" not in out["note"]                 # no path on the server
     assert [r.exc_info[0] for r in caplog.records if r.exc_info] in ([ImportError], [ModuleNotFoundError])
+
+
+def test_a_built_in_pack_that_cannot_import_is_an_error_in_the_log(monkeypatch, caplog):
+    """For a contributed pack it may be a moved module, a warning; for a built-in one a dependency
+    is missing on the server, an error."""
+    def gather(target, focus, trace, extras):
+        import a_module_this_server_lacks  # noqa: F401
+    monkeypatch.setitem(packs.PACKS, "moved", _spec(gather=gather))
+    monkeypatch.setattr(packs, "EXT_PACKS", {"moved": "moved"})
+    assert assemble.assemble(pack="moved", place="siteA")["status"] == "declined"
+    monkeypatch.setattr(packs, "EXT_PACKS", {})
+    assert assemble.assemble(pack="moved", place="siteA")["status"] == "declined"
+    assert [r.levelname for r in caplog.records if r.exc_info] == ["WARNING", "ERROR"]
 
 
 def test_every_new_path_in_the_runbook_is_a_module(log):

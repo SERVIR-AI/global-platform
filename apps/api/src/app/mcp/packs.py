@@ -898,6 +898,8 @@ def _lc_usage_notes() -> str:
 # Load errors from dropped-in pack modules, in the server's log at start-up and in the doctor —
 # a broken contribution must be visible, never a silent absence or a dead server.
 EXT_ERRORS: dict[str, str] = {}
+# The contributed packs that loaded, by id, with their module's name; every other pack is built in.
+EXT_PACKS: dict[str, str] = {}
 
 # Where contributed packs were read from until 23 November 2026.
 _OLD_EXT_FOLDER = Path(__file__).resolve().parents[1] / "packs_ext"
@@ -933,6 +935,7 @@ def _load_ext_packs() -> None:
                                     "pack — contributed packs cannot shadow")
                 continue
             PACKS[pack_id] = {k: v for k, v in spec.items() if k != "id"}
+            EXT_PACKS[pack_id] = name
         except Exception as exc:                    # never crash the server for one bad module
             EXT_ERRORS[name] = f"{type(exc).__name__}: {exc}"
     for name, why in EXT_ERRORS.items():
