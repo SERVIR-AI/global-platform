@@ -44,6 +44,7 @@ class Adapter(Tx, Protocol):
     def transaction(self, lock: str) -> ContextManager[Tx]: ...
     def snapshot(self) -> ContextManager[Tx]: ...
     def ensure_schema(self) -> None: ...
+    def location(self) -> str: ...  # which database, never its password
 
 
 # --- migrations ----------------------------------------------------------------------------
@@ -115,6 +116,9 @@ class Sqlite:
     def __init__(self, path: Callable[[], Path], migrations: Path, read_only: bool = False):
         self._path, self._steps, self._read_only = path, read_migrations(migrations), read_only
         self._ready: set[Path] = set()
+
+    def location(self) -> str:
+        return f"the SQLite file {self._path()}"
 
     def _open(self, path: Path) -> sqlite3.Connection:
         if self._read_only:
@@ -276,9 +280,21 @@ class Postgres:
                     "|| '.' || quote_ident(?)) AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum")
 
     def __init__(self, url: str, migrations: Path, read_only: bool = False):
+        try:
+            parts = conninfo_to_dict(url)
+        except psycopg.Error:
+            parts = {}
+        host, port = parts.get("host", "localhost"), str(parts.get("port", 5432))
+        if not parts or "@" in host + parts.get("dbname", "") or not port.isdigit():
+            # said without the URL, which may hold a password the parse split in the wrong place
+            raise StoreError("the database URL does not parse; percent-encode its password, or keep it out of the URL")
+        self._location = f"the Postgres database {parts.get('dbname', '')} on {host}:{port}"
         self._url, self._steps, self._read_only = url, read_migrations(migrations), read_only
         self._pool: ConnectionPool | None = None
         self._opening = threading.Lock()
+
+    def location(self) -> str:
+        return self._location
 
     def _open(self) -> ConnectionPool:
         with self._opening:
@@ -291,10 +307,8 @@ class Postgres:
                     try:
                         pool.open(wait=True, timeout=BUSY_S)
                     except PoolTimeout as exc:
-                        where = conninfo_to_dict(self._url)
-                        raise StoreError(f"could not connect to the database {where.get('dbname', '')} "
-                                         f"on {where.get('host', 'localhost')}:{where.get('port', 5432)} "
-                                         f"within {BUSY_S:g} s; the psycopg.pool warnings say why") from exc
+                        raise StoreError(f"could not connect to {self.location()} within {BUSY_S:g} s; "
+                                         "the psycopg.pool warnings say why") from exc
                     if not self._read_only:
                         with pool.connection() as con, con.transaction():
                             _lock(con, "schema", wait_s=MIGRATE_S)
