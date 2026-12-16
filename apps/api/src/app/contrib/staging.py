@@ -19,6 +19,7 @@ from __future__ import annotations
 import re
 
 import hashlib
+import logging
 import math
 import os
 from datetime import datetime, timedelta, timezone
@@ -26,6 +27,8 @@ from datetime import datetime, timedelta, timezone
 from .. import store
 from . import catalog_io, fetch_policy, identity, people, prepare, sources
 from . import methods as _methods
+
+log = logging.getLogger(__name__)
 
 _ATTESTED = ("title", "description", "source", "license", "vintage", "countries")
 
@@ -2673,22 +2676,26 @@ def _unland_method(rec: dict) -> dict:
 
 _KINDS = {
     "document": {"what": "a PDF, DOCX or TXT report or a Google Doc, for a pack's library",
+                 "lands_on_trust": True,
                  "validate": _validate_document, "prepare": _prepare_document,
                  "stage": _stage_document, "land": _land_document,
                  "retire": _retire_document, "unland": _unland_document,
                  "fields": DOCUMENT_FIELDS, "said_as": ("document", "library", "publication"),
                  "title": lambda m: str(m.get("title") or "untitled document")},
     "table": {"what": "a CSV of values, as a link or the text itself",
+              "lands_on_trust": True,
               "validate": _validate_table, "prepare": _prepare_table,
               "stage": _stage_table, "land": _land_table, "retire": _retire_table,
               "unland": _unland_feed, "fields": TABLE_FIELDS, "said_as": ("table", "csv"),
               "title": lambda m: f"{m.get('title') or 'untitled table'} ({m.get('dataset')})"},
     "feed": {"what": "a live API, index series or map service",
+             "lands_on_trust": True,
              "validate": _validate_feed, "prepare": _prepare_feed,
              "stage": _stage_feed, "land": _land_feed, "retire": _retire_feed,
              "unland": _unland_feed, "fields": FEED_FIELDS, "said_as": ("feed", "api"),
              "title": lambda m: f"{m.get('title') or 'untitled feed'} ({m.get('dataset')})"},
     "raster": {"what": "a GeoTIFF or GDAL-readable grid: a hazard, class, measure or population layer",
+               "lands_on_trust": True,
                "validate": _validate_raster, "prepare": _prepare_raster,
                "stage": _stage_raster, "land": _land_raster, "retire": _retire_raster,
                "unland": _unland_raster, "fields": RASTER_FIELDS,
@@ -2697,24 +2704,25 @@ _KINDS = {
                "preview": lambda m, p: _preview_raster(m, p),
                "title": lambda m: f"{m.get('title') or 'untitled layer'} ({m.get('layer')})"},
     "vector": {"what": "points, lines or polygons: sites, rivers, boundaries, an official map",
+               "lands_on_trust": True,
                "validate": _validate_vector, "prepare": _prepare_vector,
                "stage": _stage_vector, "land": _land_vector, "retire": _retire_vector,
                "unland": _unland_vector, "fields": VECTOR_FIELDS,
                "said_as": ("vector", "polygon", "boundary", "boundaries", "points"),
                "preview": lambda m, p: _preview_vector(m, p),
                "title": lambda m: f"{m.get('title') or 'untitled point layer'} ({m.get('layer')})"},
-    "weights": {"what": "vulnerability weights for one hazard",
+    "weights": {"what": "vulnerability weights for one hazard", "lands_on_trust": False,
                 "validate": _validate_weights, "prepare": _prepare_weights,
                 "stage": _stage_weights, "land": _land_weights, "retire": _retire_weights,
                 "unland": _unland_weights, "fields": WEIGHTS_FIELDS, "said_as": ("weights",),
                 "title": lambda m: f"vulnerability weights for {m.get('hazard')}"},
-    "amend": {"what": "a correction of an approved contribution's record",
+    "amend": {"what": "a correction of an approved contribution's record", "lands_on_trust": True,
               "validate": _validate_amend, "prepare": _prepare_amend,
               "stage": _stage_amend, "land": _land_amend, "retire": _retire_amend,
               "unland": _unland_amend, "fields": AMEND_FIELDS,
               "title": lambda m: f"correction of the record of {m.get('layer')}"},
     "method": {"what": "a formula, threshold, index or rule that packs compute and cite; how: "
-                       + _methods.SKILL,
+                       + _methods.SKILL, "lands_on_trust": True,
                "validate": _validate_method, "prepare": _prepare_method,
                "stage": _stage_method, "land": _land_method, "retire": _retire_method,
                "unland": _unland_method, "fields": _methods.METHOD_FIELDS,
@@ -2750,6 +2758,17 @@ _FORM_NOTES = {
 }
 
 
+def _trusted_words() -> str:
+    """The trusted_contributor role's exception to review, where a store can hold the role."""
+    from .. import authz
+    if not authz.enabled():
+        return ""
+    return (" A holder of the trusted_contributor role sees a clean one land at once (status "
+            "approved; `review` says why), except weights, a correction of someone else's "
+            "record, and what a person must check (a licence that restricts redistribution, "
+            "e-mail addresses in a document, a method where methods are reviewed).")
+
+
 def _review_words() -> str:
     """Who reviews, in the deployment's own mode — the form's share of the core description."""
     from ..config import get_settings
@@ -2761,7 +2780,7 @@ def _review_words() -> str:
                 "reviewer.")
     return ("A clean submission is STAGED and served to its contributor and reviewers on every "
             "query path — search, inventory, feeds, evidence packs — under the same relevance "
-            "ranking as any other source, until a reviewer approves it.")
+            "ranking as any other source, until a reviewer approves it." + _trusted_words())
 
 
 def form(kind: str) -> dict:
@@ -2805,7 +2824,7 @@ def form(kind: str) -> dict:
 _PUBLIC = ("contribution_id", "kind", "status", "title", "contributor_label",
            "created_at", "updated_at", "preview", "landing", "decision_note",
            "reviewer_label", "problems", "held_for_review", "unlanded",
-           "prepared_automatically", "sharing", "authz_pending")
+           "prepared_automatically", "sharing", "authz_pending", "role_not_checked")
 
 
 # A licence that keeps the platform from serving the data on: the platform hosts a
@@ -2869,6 +2888,70 @@ def _needs_a_human(kind: str, manifest: dict, prepared: dict) -> str | None:
             return ("a method changes the figures every caller gets, and this deployment asks "
                     "a reviewer to check each one before it goes live")
     return None
+
+
+def _auto_approval(caller: identity.Caller, kind: str, manifest: dict | None = None,
+                   ident: str | None = None) -> tuple[str, str] | None:
+    """Why this submission lands without a reviewer, as (label, note), or None.
+
+    GRP_AUTO_APPROVE lands everyone's. The trusted_contributor role in the authorization
+    store lands one person's or one hub's, of the kinds whose row says `lands_on_trust: True`;
+    a kind whose row does not say so waits for a reviewer, so a new kind waits until someone
+    decides. Weights say False (two proposals for one hazard replace each other, so a reviewer
+    orders them), and a correction lands only of the holder's own record. A store that does
+    not answer trusts nobody, and the log and the record `ident` say so. `_needs_a_human` holds
+    either way."""
+    from .. import authz
+    from ..config import get_settings
+    if get_settings().grp_auto_approve:
+        return "GRP_AUTO_APPROVE on", "this deployment lands contributions without review"
+    if not _KINDS[kind].get("lands_on_trust", False) or not authz.enabled():
+        return None
+    if kind == "amend" and not _corrects_own_record(caller, manifest or {}):
+        return None
+    try:
+        trusted = authz.check(authz.user_key(caller), "trusted_contributor", authz.PLATFORM)
+    except authz.AuthzUnavailable as exc:          # a model without the role answers here too
+        note = f"trusted_contributor not checked, so a reviewer decides: {exc}"
+        log.warning("%s (%s)", note, caller.label)
+        if ident:
+            store.update_contribution(ident, {"role_not_checked": note})
+        return None
+    if not trusted:
+        return None
+    return ("trusted contributor",
+            "the contributor holds the trusted_contributor role, so their contributions land "
+            "without review")
+
+
+def _seen_by(rec: dict) -> str:
+    """Who a landed contribution is live for. Weights apply to every caller, and a correction to
+    whoever may see the layer it corrects. Anything else is live for every caller unless the
+    authorization store is on and its own visibility is narrower than public."""
+    from .. import authz
+    if rec.get("kind") == "amend":
+        return f"whoever may see {(rec.get('manifest') or {}).get('layer')}"
+    sharing = rec.get("sharing") if isinstance(rec.get("sharing"), dict) else {}
+    level = sharing.get("visibility")
+    if rec.get("kind") == "weights" or not authz.enabled() or level == "public":
+        return "every caller"
+    return f"those who may see it (visibility {level})" if level else "those who may see it"
+
+
+def _landed_how_to_test(text: str) -> str:
+    """A staged preview's how_to_test without what held only while it waited for review; the
+    reply's `next` says who sees it now."""
+    return re.sub(r"\s*(?:[;—-]\s*only you and reviewers[^.;]*?approved[^.;]*"
+                  r"|—\s*your (?:packs|risk levels)[^.]*?until a reviewer approves"
+                  r"|;\s*then it is a platform feed for everyone)", "", text)
+
+
+def _corrects_own_record(caller: identity.Caller, manifest: dict) -> bool:
+    """Is this correction of a record the caller contributed? A reviewer may correct anyone's,
+    and that one still waits for a second person."""
+    layer = str(manifest.get("layer") or "").strip()
+    target = _amend_target(layer) if layer else None
+    return bool(target) and caller.owns(_layer_contributor(layer, target[0]))
 
 
 def _public(rec: dict) -> dict:
@@ -3104,17 +3187,19 @@ def submit(kind: str, manifest, caller: identity.Caller | None = None) -> dict:
         identity.unbind(token)
         store.release_slot(slot)
     rec = store.update_contribution(ident, {"preview": preview})
-    if get_settings().grp_auto_approve and hold:
+    auto_approval = _auto_approval(caller, kind, rec["manifest"], ident)
+    if auto_approval and hold:
         # Auto-approve lands what a machine can vouch for. A licence that forbids
         # redistribution, or personal data in a document, needs a person to say yes.
-        _notify(f"New {kind} contribution HELD for review despite auto-approve, from "
+        _notify(f"New {kind} contribution HELD for review despite auto-approve "
+                f"({auto_approval[0]}), from "
                 f"{caller.label}: {rec['title']} (id {ident}) — {hold}")
         return auto.said({**_public(rec), "status": "staged",
                           "review": f"HELD FOR A HUMAN REVIEWER — {hold}",
                           "next": ("test it now — only you and reviewers can see it; it goes "
                                    "live when a reviewer approves it, and contribute_status "
                                    "shows the decision")})
-    if get_settings().grp_auto_approve:
+    if auto_approval:
         # A live session: land it now, and let the record, the reply and the
         # citation all say that no human reviewed it. Landing failure leaves it
         # staged for a reviewer rather than pretending.
@@ -3128,26 +3213,25 @@ def submit(kind: str, manifest, caller: identity.Caller | None = None) -> dict:
                                               "left staged for a reviewer"})
         rec = store.update_contribution(ident, {
             "status": "approved", "landing": landing, "reviewer_id": "auto-approve",
-            "reviewer_label": "auto-approve (GRP_AUTO_APPROVE on — no human reviewed this)",
-            "decision_note": "auto-approved: this deployment lands contributions without review",
+            "reviewer_label": f"auto-approve ({auto_approval[0]} — no human reviewed this)",
+            "decision_note": f"auto-approved: {auto_approval[1]}",
             "preview": _landed_preview(rec.get("preview"))})
         _authz_lifecycle("approve", ident)
-        _notify(f"New {kind} contribution AUTO-APPROVED for {caller.label}: "
+        _notify(f"New {kind} contribution AUTO-APPROVED ({auto_approval[0]}) for {caller.label}: "
                 f"{rec['title']} (id {ident})")
         preview = dict(rec.get("preview") or {})
         if isinstance(preview.get("how_to_test"), str):
-            # the staged-preview tail is not true here: it landed for everyone
-            preview["how_to_test"] = re.sub(
-                r"\s*[;—-]\s*only you and reviewers[^.;]*?approved[^.;]*", "", preview["how_to_test"])
+            preview["how_to_test"] = _landed_how_to_test(preview["how_to_test"])  # it has landed
         rec = {**rec, "preview": preview}
         return auto.said({**_public(rec), "status": "approved",
-                          "review": "AUTO-APPROVED — this deployment is configured to land "
-                                    "contributions without human review; the record says so",
-                          "next": ("it is live for every caller now — ask a question that uses "
-                                   "it. If it is wrong, take it down: contribute_status("
+                          "review": f"AUTO-APPROVED — {auto_approval[1]}; the record says so",
+                          "next": (f"it is live for {_seen_by(rec)} now — ask a question that "
+                                   "uses it. If it is wrong, take it down: contribute_status("
                                    f"contribution_id={ident!r}, action='withdraw')")})
+    rec = store.load_contribution(ident) or rec      # with the note of a role not checked, if any
+    unchecked = f" ({rec['role_not_checked']})" if rec.get("role_not_checked") else ""
     _notify(f"New {kind} contribution staged by {caller.label}: "
-            f"{rec['title']} (id {ident}) — awaiting review")
+            f"{rec['title']} (id {ident}) — awaiting review{unchecked}")
     return auto.said({**_public(rec), "status": "staged",
                       "next": ("test it now — only you and reviewers can see it; a reviewer "
                                "approves or rejects it, and contribute_status shows the "
@@ -3884,7 +3968,7 @@ def describe_submit() -> str:
                 "A clean one is STAGED: stored for review and served to you (and to reviewers) "
                 "on every query path under the same ranking as any other source, so you test "
                 "exactly what an analyst will see; it goes live for everyone only when a "
-                "reviewer approves it."),
+                "reviewer approves it." + _trusted_words()),
              "",
              AS_GIVEN,
              "",

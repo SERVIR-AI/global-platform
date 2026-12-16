@@ -1,6 +1,6 @@
 """Who may do what, as relationships in an OpenFGA store (GRP_FGA_URL).
 
-Roles (operator, reviewer, contributor), hub membership, a dataset's owner, its
+Roles (operator, reviewer, contributor, trusted_contributor), hub membership, a dataset's owner, its
 visibility level (private, hub, platform, public), its grants to named users or whole
 hubs, and whether it is approved are all tuples in ONE store described by
 `model.fga` (the readable twin of `model_json()`, which is what the server loads).
@@ -106,9 +106,11 @@ def model_json() -> dict:
         {"type": "anon"},
         {"type": "platform",
          "relations": {"operator": _this(), "reviewer": _union(_this(), "operator"),
-                       "contributor": _union(_this(), "operator")},
+                       "contributor": _union(_this(), "operator", "trusted_contributor"),
+                       "trusted_contributor": _this()},
          "metadata": {"relations": {"operator": _types("user"), "reviewer": _types("user"),
-                                    "contributor": _types("user", "user:*", "hub#member")}}},
+                                    "contributor": _types("user", "user:*", "hub#member"),
+                                    "trusted_contributor": _types("user", "hub#member")}}},
         {"type": "hub",
          "relations": {"admin": _this(), "member": _union(_this(), "admin")},
          "metadata": {"relations": {"admin": _types("user"), "member": _types("user")}}},
@@ -492,8 +494,10 @@ def main(argv=None) -> int:
                                   "without creating anything; exit 0 only on ok")
     sub.add_parser("model", help="print the model as JSON")
     r = sub.add_parser("role", help="give or take a platform role")
-    r.add_argument("role", choices=["operator", "reviewer", "contributor"])
-    r.add_argument("user", help="a sign-in id; '*' with contributor means everyone who is signed in")
+    platform = next(t for t in model_json()["type_definitions"] if t["type"] == "platform")
+    r.add_argument("role", choices=sorted(platform["relations"]))
+    r.add_argument("user", help="a sign-in id; hub:<id>#member for every member of a hub; '*' "
+                                "with contributor means everyone who is signed in")
     r.add_argument("--remove", action="store_true")
     h = sub.add_parser("hub", help="hub membership")
     h.add_argument("hub")
@@ -524,7 +528,7 @@ def main(argv=None) -> int:
     elif a.cmd == "model":
         print(json.dumps(model_json(), indent=2))
     elif a.cmd == "role":
-        item = [(f"user:{a.user}", a.role, PLATFORM)]
+        item = [(_as_user(a.user), a.role, PLATFORM)]
         n = delete(item) if a.remove else write(item)
         print(json.dumps({"changed": n, "tuples": tuples(PLATFORM)}))
     elif a.cmd == "hub":

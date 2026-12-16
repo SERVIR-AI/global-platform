@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 import yaml
 
-from app import authz
+from app import authz, store
 from app.config import get_settings
 from app.contrib import identity, staging
 from app.geo import tiffs
@@ -241,6 +241,78 @@ def test_with_the_store_off_sharing_is_declined_in_words(env, file_host, monkeyp
     shared = _submit(file_host, name="third.tif", layer="hazard_toyheat3", visibility="hub")
     assert shared["status"] == "declined" and "GRP_FGA_URL" in shared["problems"][0]
     assert A2.may_view("anything") is True
+
+
+def test_an_operator_grants_the_trusted_contributor_role_to_a_person_or_a_hub(env):
+    """The role command writes the role for a sign-in id or for a hub's members, and takes it
+    away; holding it also makes one a contributor when nobody else is given that role."""
+    authz.delete(list(authz.BASELINE))
+    trusted = ("user:user_a1", "trusted_contributor", authz.PLATFORM)
+    assert not authz.check(*trusted)
+    assert not authz.may_contribute(A1)
+    assert authz.main(["role", "trusted_contributor", "user_a1"]) == 0
+    assert authz.check(*trusted) and authz.may_contribute(A1)
+    assert authz.main(["role", "trusted_contributor", "user_a1", "--remove"]) == 0
+    assert not authz.check(*trusted)
+    assert authz.main(["role", "trusted_contributor", "hub:mekong#member"]) == 0
+    assert authz.check(*trusted) and not authz.check("user:user_a2", "trusted_contributor", authz.PLATFORM)
+
+
+def test_a_trusted_contributors_upload_lands_without_review(env, file_host, log):
+    """With auto-approve off, the trusted_contributor role lands its holder's upload at once and
+    says why; anyone else's waits, and so does a licence that forbids redistribution."""
+    authz.write([("user:user_owner", "trusted_contributor", authz.PLATFORM)])
+    up = _submit(file_host)
+    log("OUTPUT", {k: up.get(k) for k in ("status", "reviewer_label", "review")})
+    assert up["status"] == "approved", up
+    assert up["reviewer_label"] == "auto-approve (trusted contributor — no human reviewed this)"
+    assert "trusted_contributor role" in up["review"] and "deployment" not in up["review"]
+    assert store.load_contribution(up["contribution_id"])["status"] == "approved"
+    assert _sees(A2)
+    url = _serve_tif(file_host, "a1.tif")
+    other = _as(A1, lambda: staging.submit("raster", _manifest(url, layer="hazard_toyheat2"), A1))
+    assert other["status"] == "staged", other
+    held = _submit(file_host, name="held.tif", layer="hazard_toyheat3",
+                   license="Proprietary, no redistribution")
+    assert held["status"] == "staged" and held["review"].startswith("HELD FOR A HUMAN REVIEWER")
+    private = _submit(file_host, name="private.tif", layer="hazard_toyheat4", visibility="private")
+    assert private["status"] == "approved", private
+    assert "visibility private" in private["next"] and "every caller" not in private["next"]
+
+
+def test_a_trusted_contributor_corrects_their_own_record_at_once_and_no_one_elses(env, file_host, log):
+    """The holder's correction of their own layer lands; a reviewer who also holds the role
+    corrects someone else's layer and it waits for a second person."""
+    authz.write([("user:user_owner", "trusted_contributor", authz.PLATFORM),
+                 ("user:user_rev", "trusted_contributor", authz.PLATFORM)])
+    assert _submit(file_host)["status"] == "approved"
+    fix = {"layer": "hazard_toyheat", "fields": {"description": "toy, corrected"},
+           "rationale": "the description named the wrong institute"}
+    own = _as(OWNER, lambda: staging.submit("amend", fix, OWNER))
+    log("OUTPUT", {k: own.get(k) for k in ("status", "review", "problems")})
+    assert own["status"] == "approved", own
+    assert "until a reviewer approves" not in own["preview"]["how_to_test"]
+    assert "whoever may see hazard_toyheat" in own["next"]
+    theirs = dict(fix, fields={"description": "changed by a reviewer"})
+    other = _as(REVIEWER, lambda: staging.submit("amend", theirs, REVIEWER))
+    assert other["status"] == "staged", other
+
+
+def test_a_role_the_store_cannot_check_shows_in_the_reply_and_the_notice(env, file_host, monkeypatch):
+    """A model without the role: the holder's upload waits, and the reply and the operator notice say why."""
+    authz.write([("user:user_owner", "trusted_contributor", authz.PLATFORM)])
+    real = authz.check
+
+    def no_role(user, relation, obj):
+        if relation == "trusted_contributor":
+            raise authz.AuthzUnavailable("relation 'platform#trusted_contributor' not found")
+        return real(user, relation, obj)
+    monkeypatch.setattr(authz, "check", no_role)
+    said = []
+    monkeypatch.setattr(staging, "_notify", said.append)
+    up = _submit(file_host)
+    assert up["status"] == "staged" and "not found" in up["role_not_checked"], up
+    assert "awaiting review" in said[-1] and "not found" in said[-1]
 
 
 def test_the_model_file_and_the_json_agree():
