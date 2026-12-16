@@ -2759,9 +2759,12 @@ def _review_words() -> str:
                 "A licence that restricts redistribution (no redistribution, not without written "
                 "permission, all rights reserved — non-commercial alone is fine) waits for a human "
                 "reviewer.")
+    from .. import authz
+    trusted = (" A holder of the trusted_contributor role sees data land at once."
+               if authz.enabled() else "")
     return ("A clean submission is STAGED and served to its contributor and reviewers on every "
             "query path — search, inventory, feeds, evidence packs — under the same relevance "
-            "ranking as any other source, until a reviewer approves it.")
+            "ranking as any other source, until a reviewer approves it." + trusted)
 
 
 def form(kind: str) -> dict:
@@ -3131,7 +3134,8 @@ def submit(kind: str, manifest, caller: identity.Caller | None = None) -> dict:
     if auto_approval and hold:
         # Auto-approve lands what a machine can vouch for. A licence that forbids
         # redistribution, or personal data in a document, needs a person to say yes.
-        _notify(f"New {kind} contribution HELD for review despite auto-approve, from "
+        _notify(f"New {kind} contribution HELD for review despite auto-approve "
+                f"({auto_approval[0]}), from "
                 f"{caller.label}: {rec['title']} (id {ident}) — {hold}")
         return auto.said({**_public(rec), "status": "staged",
                           "review": f"HELD FOR A HUMAN REVIEWER — {hold}",
@@ -3156,7 +3160,7 @@ def submit(kind: str, manifest, caller: identity.Caller | None = None) -> dict:
             "decision_note": f"auto-approved: {auto_approval[1]}",
             "preview": _landed_preview(rec.get("preview"))})
         _authz_lifecycle("approve", ident)
-        _notify(f"New {kind} contribution AUTO-APPROVED for {caller.label}: "
+        _notify(f"New {kind} contribution AUTO-APPROVED ({auto_approval[0]}) for {caller.label}: "
                 f"{rec['title']} (id {ident})")
         preview = dict(rec.get("preview") or {})
         if isinstance(preview.get("how_to_test"), str):
@@ -3165,8 +3169,7 @@ def submit(kind: str, manifest, caller: identity.Caller | None = None) -> dict:
                 r"\s*[;—-]\s*only you and reviewers[^.;]*?approved[^.;]*", "", preview["how_to_test"])
         rec = {**rec, "preview": preview}
         return auto.said({**_public(rec), "status": "approved",
-                          "review": "AUTO-APPROVED — this deployment is configured to land "
-                                    "contributions without human review; the record says so",
+                          "review": f"AUTO-APPROVED — {auto_approval[1]}; the record says so",
                           "next": ("it is live for every caller now — ask a question that uses "
                                    "it. If it is wrong, take it down: contribute_status("
                                    f"contribution_id={ident!r}, action='withdraw')")})

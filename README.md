@@ -121,7 +121,9 @@ yet.
   review. It still waits for a reviewer when its licence restricts redistribution, when a
   document holds personal e-mail addresses, or, with `GRP_METHOD_REVIEW=1`, when it is a
   method. Set `GRP_AUTO_APPROVE=0` to hold every submission for the reviewers listed in
-  `GRP_REVIEWERS`, who decide in `contribute_review`.
+  `GRP_REVIEWERS`, who decide in `contribute_review`. With the authorization store on, a
+  holder of the `trusted_contributor` role still sees data land at once (not weights,
+  methods or corrections).
 - A landing writes data under `cache/` and entries in the gate-owned config:
   `conf/*.contrib.yml`, feed and table entries in `conf/feeds/`, and one file per method in
   `conf/methods/`. Running workers pick it up without a restart.

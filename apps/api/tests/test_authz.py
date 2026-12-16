@@ -260,13 +260,13 @@ def test_an_operator_grants_the_trusted_contributor_role_to_a_person_or_a_hub(en
 
 def test_a_trusted_contributors_upload_lands_without_review(env, file_host, log):
     """With auto-approve off, the trusted_contributor role lands its holder's upload at once and
-    says no human reviewed it; anyone else's waits, and so does a licence that forbids
-    redistribution, whoever sends it."""
+    says why; anyone else's waits, and so does a licence that forbids redistribution."""
     authz.write([("user:user_owner", "trusted_contributor", authz.PLATFORM)])
     up = _submit(file_host)
-    log("OUTPUT", {k: up.get(k) for k in ("status", "reviewer_label", "decision_note")})
+    log("OUTPUT", {k: up.get(k) for k in ("status", "reviewer_label", "review")})
     assert up["status"] == "approved", up
     assert up["reviewer_label"] == "auto-approve (trusted contributor — no human reviewed this)"
+    assert "trusted_contributor role" in up["review"] and "deployment" not in up["review"]
     assert store.load_contribution(up["contribution_id"])["status"] == "approved"
     assert _sees(A2)
     url = _serve_tif(file_host, "a1.tif")
