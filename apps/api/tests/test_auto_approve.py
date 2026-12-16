@@ -88,3 +88,17 @@ def test_the_role_lands_a_correction_only_of_the_holders_own_record(monkeypatch)
     assert staging._auto_approval(owner, "amend", {"layer": "theirs"}) is None
     assert staging._auto_approval(owner, "method")[0] == "trusted contributor"
     assert staging._auto_approval(owner, "weights") is None
+
+
+def test_the_submit_description_names_the_role_only_where_a_store_can_hold_it(monkeypatch):
+    """With review on, the tool description and the forms name the role and its exceptions when
+    an authorization store is on, say nothing of it when none is, and still fit the budget."""
+    from app import authz
+    from app.mcp import budget
+    monkeypatch.setattr(get_settings(), "grp_auto_approve", False)
+    monkeypatch.setattr(authz, "enabled", lambda: True)
+    on = staging.describe_submit()
+    assert "trusted_contributor role" in on and "except weights" in on
+    assert len(on) <= budget.TOOL_DESCRIPTION and "trusted_contributor" in staging._review_words()
+    monkeypatch.setattr(authz, "enabled", lambda: False)
+    assert "trusted_contributor" not in staging.describe_submit() + staging._review_words()

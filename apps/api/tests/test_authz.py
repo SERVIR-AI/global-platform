@@ -288,6 +288,7 @@ def test_a_trusted_contributor_corrects_their_own_record_at_once_and_no_one_else
     own = _as(OWNER, lambda: staging.submit("amend", fix, OWNER))
     log("OUTPUT", {k: own.get(k) for k in ("status", "review", "problems")})
     assert own["status"] == "approved", own
+    assert "until a reviewer approves" not in own["preview"]["how_to_test"]
     theirs = dict(fix, fields={"description": "changed by a reviewer"})
     other = _as(REVIEWER, lambda: staging.submit("amend", theirs, REVIEWER))
     assert other["status"] == "staged", other

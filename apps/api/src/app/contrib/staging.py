@@ -2755,6 +2755,17 @@ _FORM_NOTES = {
 }
 
 
+def _trusted_words() -> str:
+    """The trusted_contributor role's exception to review, where a store can hold the role."""
+    from .. import authz
+    if not authz.enabled():
+        return ""
+    return (" A holder of the trusted_contributor role sees a clean one land at once (status "
+            "approved; `review` says why), except weights, a correction of someone else's "
+            "record, and what a person must check (a licence that restricts redistribution, "
+            "e-mail addresses in a document, a method where methods are reviewed).")
+
+
 def _review_words() -> str:
     """Who reviews, in the deployment's own mode — the form's share of the core description."""
     from ..config import get_settings
@@ -2764,12 +2775,9 @@ def _review_words() -> str:
                 "A licence that restricts redistribution (no redistribution, not without written "
                 "permission, all rights reserved — non-commercial alone is fine) waits for a human "
                 "reviewer.")
-    from .. import authz
-    trusted = (" A holder of the trusted_contributor role sees data land at once."
-               if authz.enabled() else "")
     return ("A clean submission is STAGED and served to its contributor and reviewers on every "
             "query path — search, inventory, feeds, evidence packs — under the same relevance "
-            "ranking as any other source, until a reviewer approves it." + trusted)
+            "ranking as any other source, until a reviewer approves it." + _trusted_words())
 
 
 def form(kind: str) -> dict:
@@ -3185,7 +3193,9 @@ def submit(kind: str, manifest, caller: identity.Caller | None = None) -> dict:
         if isinstance(preview.get("how_to_test"), str):
             # the staged-preview tail is not true here: it landed for everyone
             preview["how_to_test"] = re.sub(
-                r"\s*[;—-]\s*only you and reviewers[^.;]*?approved[^.;]*", "", preview["how_to_test"])
+                r"\s*(?:[;—-]\s*only you and reviewers[^.;]*?approved[^.;]*"
+                r"|—\s*your (?:packs|risk levels)[^.]*?until a reviewer approves)",
+                "", preview["how_to_test"])
         rec = {**rec, "preview": preview}
         return auto.said({**_public(rec), "status": "approved",
                           "review": f"AUTO-APPROVED — {auto_approval[1]}; the record says so",
@@ -3930,7 +3940,7 @@ def describe_submit() -> str:
                 "A clean one is STAGED: stored for review and served to you (and to reviewers) "
                 "on every query path under the same ranking as any other source, so you test "
                 "exactly what an analyst will see; it goes live for everyone only when a "
-                "reviewer approves it."),
+                "reviewer approves it." + _trusted_words()),
              "",
              AS_GIVEN,
              "",
