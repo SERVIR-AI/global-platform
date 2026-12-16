@@ -135,15 +135,16 @@ def remove_raster(layer: str) -> dict:
 
 
 def remove_pack(pack_id: str) -> dict:
-    """Point at the file — a contributed pack IS its module; built-ins refuse."""
+    """Point at the file — a contributed pack IS its module, found through the loader's record
+    (its file may be named apart from its id); built-ins refuse."""
     from ..mcp import packs
-    ext = Path(__file__).resolve().parents[1] / "packs" / "packs_ext"
-    mod = ext / f"{pack_id.replace('-', '_')}.py"
+    from ..packs import packs_ext
+    mod = Path(packs_ext.__path__[0]) / f"{packs.EXT_PACKS.get(pack_id, pack_id.replace('-', '_'))}.py"
     if mod.is_file():
         mod.unlink()
         return {"status": "removed", "module": str(mod),
                 "note": _HISTORY + "; restart the server to deregister it"}
-    if pack_id in packs.PACKS:
+    if pack_id in packs.PACKS and pack_id not in packs.EXT_PACKS:
         return {"status": "declined",
                 "failures": [f"{pack_id!r} is a built-in pack (no packs_ext module) "
                              "— removing it is a code change"]}
