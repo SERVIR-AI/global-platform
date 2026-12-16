@@ -2916,6 +2916,28 @@ def _auto_approval(caller: identity.Caller, kind: str, manifest: dict | None = N
             "without review")
 
 
+def _seen_by(rec: dict) -> str:
+    """Who a landed contribution is live for. Weights apply to every caller, and a correction to
+    whoever may see the layer it corrects. Anything else is live for every caller unless the
+    authorization store is on and its own visibility is narrower than public."""
+    from .. import authz
+    if rec.get("kind") == "amend":
+        return f"whoever may see {(rec.get('manifest') or {}).get('layer')}"
+    sharing = rec.get("sharing") if isinstance(rec.get("sharing"), dict) else {}
+    level = sharing.get("visibility")
+    if rec.get("kind") == "weights" or not authz.enabled() or level == "public":
+        return "every caller"
+    return f"those who may see it (visibility {level})" if level else "those who may see it"
+
+
+def _landed_how_to_test(text: str) -> str:
+    """A staged preview's how_to_test without what held only while it waited for review; the
+    reply's `next` says who sees it now."""
+    return re.sub(r"\s*(?:[;—-]\s*only you and reviewers[^.;]*?approved[^.;]*"
+                  r"|—\s*your (?:packs|risk levels)[^.]*?until a reviewer approves"
+                  r"|;\s*then it is a platform feed for everyone)", "", text)
+
+
 def _corrects_own_record(caller: identity.Caller, manifest: dict) -> bool:
     """Is this correction of a record the caller contributed? A reviewer may correct anyone's,
     and that one still waits for a second person."""
@@ -3191,16 +3213,12 @@ def submit(kind: str, manifest, caller: identity.Caller | None = None) -> dict:
                 f"{rec['title']} (id {ident})")
         preview = dict(rec.get("preview") or {})
         if isinstance(preview.get("how_to_test"), str):
-            # the staged-preview tail is not true here: it landed for everyone
-            preview["how_to_test"] = re.sub(
-                r"\s*(?:[;—-]\s*only you and reviewers[^.;]*?approved[^.;]*"
-                r"|—\s*your (?:packs|risk levels)[^.]*?until a reviewer approves)",
-                "", preview["how_to_test"])
+            preview["how_to_test"] = _landed_how_to_test(preview["how_to_test"])  # it has landed
         rec = {**rec, "preview": preview}
         return auto.said({**_public(rec), "status": "approved",
                           "review": f"AUTO-APPROVED — {auto_approval[1]}; the record says so",
-                          "next": ("it is live for every caller now — ask a question that uses "
-                                   "it. If it is wrong, take it down: contribute_status("
+                          "next": (f"it is live for {_seen_by(rec)} now — ask a question that "
+                                   "uses it. If it is wrong, take it down: contribute_status("
                                    f"contribution_id={ident!r}, action='withdraw')")})
     _notify(f"New {kind} contribution staged by {caller.label}: "
             f"{rec['title']} (id {ident}) — awaiting review")

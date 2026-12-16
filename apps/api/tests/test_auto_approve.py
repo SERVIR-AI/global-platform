@@ -102,3 +102,29 @@ def test_the_submit_description_names_the_role_only_where_a_store_can_hold_it(mo
     assert len(on) <= budget.TOOL_DESCRIPTION and "trusted_contributor" in staging._review_words()
     monkeypatch.setattr(authz, "enabled", lambda: False)
     assert "trusted_contributor" not in staging.describe_submit() + staging._review_words()
+
+
+def test_a_landed_reply_says_who_can_see_it(monkeypatch):
+    """With the authorization store on, a landed contribution is live for those its visibility
+    lets see it; with the store off, every caller sees every approved contribution."""
+    from app import authz
+    monkeypatch.setattr(authz, "enabled", lambda: True)
+    assert staging._seen_by({"sharing": {"visibility": "public"}}) == "every caller"
+    assert staging._seen_by({"sharing": {"visibility": "hub"}}) == "those who may see it (visibility hub)"
+    assert staging._seen_by({"kind": "weights", "sharing": {"visibility": "private"}}) == "every caller"
+    assert staging._seen_by({"kind": "amend", "manifest": {"layer": "hazard_x"},
+                             "sharing": {"visibility": "private"}}) == "whoever may see hazard_x"
+    monkeypatch.setattr(authz, "enabled", lambda: False)
+    assert staging._seen_by({}) == "every caller"
+
+
+def test_a_landed_how_to_test_drops_what_held_only_while_it_waited():
+    """A landed table or feed no longer says reviewers alone get it, or that it then goes to everyone."""
+    table = ("call feeds_query(dataset='t') — or filter it, e.g. feeds_query(dataset='t', params={<column>: "
+             "<value>, limit: 5}); only you and reviewers get it until it is approved; then it is a platform "
+             "feed for everyone")
+    feed = ("call feeds_query(dataset='f'); only you and reviewers get it until it is approved; then it is a "
+            "platform feed for everyone")
+    assert staging._landed_how_to_test(table) == ("call feeds_query(dataset='t') — or filter it, e.g. "
+                                                  "feeds_query(dataset='t', params={<column>: <value>, limit: 5})")
+    assert staging._landed_how_to_test(feed) == "call feeds_query(dataset='f')"

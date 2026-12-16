@@ -275,6 +275,9 @@ def test_a_trusted_contributors_upload_lands_without_review(env, file_host, log)
     held = _submit(file_host, name="held.tif", layer="hazard_toyheat3",
                    license="Proprietary, no redistribution")
     assert held["status"] == "staged" and held["review"].startswith("HELD FOR A HUMAN REVIEWER")
+    private = _submit(file_host, name="private.tif", layer="hazard_toyheat4", visibility="private")
+    assert private["status"] == "approved", private
+    assert "visibility private" in private["next"] and "every caller" not in private["next"]
 
 
 def test_a_trusted_contributor_corrects_their_own_record_at_once_and_no_one_elses(env, file_host, log):
@@ -289,6 +292,7 @@ def test_a_trusted_contributor_corrects_their_own_record_at_once_and_no_one_else
     log("OUTPUT", {k: own.get(k) for k in ("status", "review", "problems")})
     assert own["status"] == "approved", own
     assert "until a reviewer approves" not in own["preview"]["how_to_test"]
+    assert "whoever may see hazard_toyheat" in own["next"]
     theirs = dict(fix, fields={"description": "changed by a reviewer"})
     other = _as(REVIEWER, lambda: staging.submit("amend", theirs, REVIEWER))
     assert other["status"] == "staged", other
