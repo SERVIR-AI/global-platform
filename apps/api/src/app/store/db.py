@@ -101,23 +101,26 @@ class _SqliteTx:
 class Sqlite:
     """One file and a fresh connection per call, in WAL mode, which keeps concurrent requests
     and processes safe. `path` is asked on every call; a file gets the migrations it lacks the
-    first time this process opens it."""
+    first time this process opens it. Opened `read_only`, the file must exist, and no table or row
+    of it is written, not even by a migration."""
 
     engine = "sqlite"
     has_migrations = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'"
 
-    def __init__(self, path: Callable[[], Path], migrations: Path):
-        self._path, self._steps = path, read_migrations(migrations)
+    def __init__(self, path: Callable[[], Path], migrations: Path, read_only: bool = False):
+        self._path, self._steps, self._read_only = path, read_migrations(migrations), read_only
         self._ready: set[Path] = set()
 
     def _open(self, path: Path) -> sqlite3.Connection:
+        if self._read_only:
+            return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=BUSY_S)
         con = sqlite3.connect(path, timeout=BUSY_S)
         con.execute("PRAGMA journal_mode=WAL")
         return con
 
     def _connect(self) -> sqlite3.Connection:
         path = self._path()
-        if path not in self._ready:
+        if path not in self._ready and not self._read_only:
             con = self._open(path)
             con.isolation_level = None
             try:
@@ -211,6 +214,11 @@ def _configure(con: psycopg.Connection) -> None:
     con.isolation_level = psycopg.IsolationLevel.READ_COMMITTED
 
 
+def _configure_read_only(con: psycopg.Connection) -> None:
+    _configure(con)
+    con.execute("SELECT set_config('default_transaction_read_only', 'on', false)")
+
+
 def _lock(con: psycopg.Connection, name: str, wait_s: float | None = None) -> None:
     """Take the transaction's advisory lock for `name`, waiting at most `wait_s` (BUSY_S unless
     given); the statements after it wait at most BUSY_S for their own locks."""
@@ -238,14 +246,15 @@ class Postgres:
     on first use, so each worker process opens its own; a connection the server has closed is
     replaced when it is handed out. A statement runs on its own in autocommit; a transaction
     first takes the advisory lock named by `lock`, the way BEGIN IMMEDIATE holds SQLite's one
-    write lock, but per name, so one contributor's calls queue and others' do not."""
+    write lock, but per name, so one contributor's calls queue and others' do not. Opened
+    `read_only`, every statement runs read-only and no migration runs."""
 
     engine = "postgres"
     has_migrations = ("SELECT 1 FROM pg_catalog.pg_tables WHERE schemaname = current_schema() "
                       "AND tablename = 'schema_migrations'")
 
-    def __init__(self, url: str, migrations: Path):
-        self._url, self._steps = url, read_migrations(migrations)
+    def __init__(self, url: str, migrations: Path, read_only: bool = False):
+        self._url, self._steps, self._read_only = url, read_migrations(migrations), read_only
         self._pool: ConnectionPool | None = None
         self._opening = threading.Lock()
 
@@ -254,8 +263,8 @@ class Postgres:
             if self._pool is None:
                 pool = ConnectionPool(self._url, min_size=1, max_size=POOL_SIZE, open=False,
                                       timeout=BUSY_S, kwargs={"autocommit": True},
-                                      configure=_configure, check=ConnectionPool.check_connection,
-                                      name="store")
+                                      configure=_configure_read_only if self._read_only else _configure,
+                                      check=ConnectionPool.check_connection, name="store")
                 try:
                     try:
                         pool.open(wait=True, timeout=BUSY_S)
@@ -264,9 +273,10 @@ class Postgres:
                         raise StoreError(f"could not connect to the database {where.get('dbname', '')} "
                                          f"on {where.get('host', 'localhost')}:{where.get('port', 5432)} "
                                          f"within {BUSY_S:g} s; the psycopg.pool warnings say why") from exc
-                    with pool.connection() as con, con.transaction():
-                        _lock(con, "schema", wait_s=MIGRATE_S)
-                        _migrate(_PostgresTx(con), self._steps, self.has_migrations)
+                    if not self._read_only:
+                        with pool.connection() as con, con.transaction():
+                            _lock(con, "schema", wait_s=MIGRATE_S)
+                            _migrate(_PostgresTx(con), self._steps, self.has_migrations)
                 except BaseException:
                     pool.close()
                     raise
