@@ -207,6 +207,53 @@ def test_a_sqlite_file_that_will_not_open_is_an_error_not_busy(tmp_path, monkeyp
     assert not isinstance(raised.value, store.StoreBusy)
 
 
+def test_a_sqlite_file_opened_read_only_is_never_written(tmp_path):
+    path = tmp_path / "grp.db"
+    writer = sqlite3.connect(path)                                   # a file from before the migrations
+    writer.execute("PRAGMA journal_mode=WAL")
+    writer.execute("CREATE TABLE packs (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, body TEXT NOT NULL)")
+    writer.execute("INSERT INTO packs VALUES ('a', 't', 'b')")
+    writer.commit()                                                  # still open: the row is in the WAL
+    reader = db.Sqlite(lambda: path, store.MIGRATIONS / "sqlite", read_only=True)
+    assert reader.run("SELECT body FROM packs") == [("b",)]
+    with pytest.raises(store.StoreError):
+        reader.run("DELETE FROM packs")
+    writer.close()
+    for side in ("-wal", "-shm"):                                    # as a stopped server leaves it
+        path.with_name(path.name + side).unlink(missing_ok=True)
+    before = path.read_bytes()
+    assert reader.run("SELECT body FROM packs") == [("b",)] and reader.run(reader.has_migrations) == []
+    assert path.read_bytes() == before
+    with pytest.raises(store.StoreError):
+        db.Sqlite(lambda: tmp_path / "none.db", store.MIGRATIONS / "sqlite", read_only=True).run("SELECT 1")
+    assert not (tmp_path / "none.db").exists()
+
+
+@postgres_only
+def test_a_postgres_database_opened_read_only_is_never_written(fresh):
+    import psycopg
+    from psycopg.conninfo import make_conninfo
+    store.save_pack({"pack": "risk"})
+    url = store._db()._url
+    with psycopg.connect(url, autocommit=True) as admin:
+        admin.execute('CREATE SCHEMA "never_migrated"')
+    reader = db.Postgres(url, store.MIGRATIONS / "postgres", read_only=True)
+    empty = db.Postgres(make_conninfo(url, options="-c search_path=never_migrated"),
+                        store.MIGRATIONS / "postgres", read_only=True)
+    try:
+        assert reader.run("SELECT COUNT(*) FROM packs") == [(1,)]
+        with pytest.raises(store.StoreError) as raised:
+            reader.run("DELETE FROM packs")
+        assert not isinstance(raised.value, store.StoreBusy)
+        with pytest.raises(store.StoreError), reader.transaction("a lock") as tx:
+            tx.run("DELETE FROM packs")
+        assert empty.run(empty.has_migrations) == []
+    finally:
+        reader.close()
+        empty.close()
+    assert store.counts()["packs"] == 1
+
+
 def test_a_database_that_does_not_answer_stops_the_start(monkeypatch):
     monkeypatch.setattr(db, "BUSY_S", 0.5)
     dead = db.Postgres("postgresql://grp:secret@127.0.0.1:1/grp", store.MIGRATIONS / "postgres")
