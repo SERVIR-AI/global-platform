@@ -172,7 +172,7 @@ cache/                        runtime state, not in git: rasters, vectors, corpo
 
 ```bash
 git clone git@github.com:SERVIR-AI/global-platform.git && cd global-platform
-uv sync                                    # backend (uv installs Python too)
+uv sync                                    # backend, on Python 3.12 as in .python-version (uv installs it)
 docker compose up -d db                    # Postgres for the store (compose.yaml)
 cp apps/api/.env.example apps/api/.env     # points the store at it; LLM and embedding keys optional
 uv run uvicorn app.main:app --reload --app-dir apps/api/src --port 8001
