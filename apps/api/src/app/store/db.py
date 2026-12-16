@@ -39,6 +39,8 @@ class Tx(Protocol):
 
 class Adapter(Tx, Protocol):
     engine: str
+    list_tables: str        # SQL: the database's tables, one name per row
+    list_columns: str       # SQL, one ? for a table: (column, in the primary key or not), in order
     def transaction(self, lock: str) -> ContextManager[Tx]: ...
     def ensure_schema(self) -> None: ...
 
@@ -106,6 +108,8 @@ class Sqlite:
 
     engine = "sqlite"
     has_migrations = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'"
+    list_tables = "SELECT name FROM sqlite_master WHERE type = 'table' AND substr(name, 1, 7) != 'sqlite_'"
+    list_columns = "SELECT name, pk > 0 FROM pragma_table_info(?) ORDER BY cid"
 
     def __init__(self, path: Callable[[], Path], migrations: Path, read_only: bool = False):
         self._path, self._steps, self._read_only = path, read_migrations(migrations), read_only
@@ -252,6 +256,11 @@ class Postgres:
     engine = "postgres"
     has_migrations = ("SELECT 1 FROM pg_catalog.pg_tables WHERE schemaname = current_schema() "
                       "AND tablename = 'schema_migrations'")
+    list_tables = "SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname = current_schema()"
+    list_columns = ("SELECT a.attname, COALESCE(i.indisprimary, false) FROM pg_catalog.pg_attribute a "
+                    "LEFT JOIN pg_catalog.pg_index i ON i.indrelid = a.attrelid AND i.indisprimary "
+                    "AND a.attnum = ANY(i.indkey) WHERE a.attrelid = to_regclass(quote_ident(current_schema()) "
+                    "|| '.' || quote_ident(?)) AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum")
 
     def __init__(self, url: str, migrations: Path, read_only: bool = False):
         self._url, self._steps, self._read_only = url, read_migrations(migrations), read_only

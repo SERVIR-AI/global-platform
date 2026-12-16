@@ -193,6 +193,19 @@ def test_a_store_file_from_before_the_migrations_keeps_its_rows(tmp_path, monkey
     assert store._db().run("SELECT version FROM schema_migrations") == [(1,)]
 
 
+def test_the_database_lists_its_tables_and_their_columns(fresh):
+    adapter = store._db()
+    adapter.run("ALTER TABLE contribution_slots ADD COLUMN gone TEXT")
+    adapter.run("ALTER TABLE contribution_slots DROP COLUMN gone")
+    adapter.run("CREATE UNIQUE INDEX slots_by_time ON contribution_slots (contributor_id, at)")
+    adapter.run("ANALYZE")                                          # SQLite keeps statistics in a table
+    assert sorted(r[0] for r in adapter.run(adapter.list_tables)) == sorted(
+        [*store._ALL_TABLES, "schema_migrations"])
+    assert [(c, bool(k)) for c, k in adapter.run(adapter.list_columns, ("contribution_slots",))] == [
+        ("id", True), ("contributor_id", False), ("at", False)]
+    assert adapter.run(adapter.list_columns, ("no_such_table",)) == []
+
+
 def test_a_bad_statement_is_an_error_not_busy(fresh):
     with pytest.raises(store.StoreError) as raised:
         store._db().run("SELECT no_such_column FROM packs")
