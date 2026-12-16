@@ -2703,18 +2703,18 @@ _KINDS = {
                "said_as": ("vector", "polygon", "boundary", "boundaries", "points"),
                "preview": lambda m, p: _preview_vector(m, p),
                "title": lambda m: f"{m.get('title') or 'untitled point layer'} ({m.get('layer')})"},
-    "weights": {"what": "vulnerability weights for one hazard",
+    "weights": {"what": "vulnerability weights for one hazard", "lands_on_trust": False,
                 "validate": _validate_weights, "prepare": _prepare_weights,
                 "stage": _stage_weights, "land": _land_weights, "retire": _retire_weights,
                 "unland": _unland_weights, "fields": WEIGHTS_FIELDS, "said_as": ("weights",),
                 "title": lambda m: f"vulnerability weights for {m.get('hazard')}"},
-    "amend": {"what": "a correction of an approved contribution's record",
+    "amend": {"what": "a correction of an approved contribution's record", "lands_on_trust": False,
               "validate": _validate_amend, "prepare": _prepare_amend,
               "stage": _stage_amend, "land": _land_amend, "retire": _retire_amend,
               "unland": _unland_amend, "fields": AMEND_FIELDS,
               "title": lambda m: f"correction of the record of {m.get('layer')}"},
     "method": {"what": "a formula, threshold, index or rule that packs compute and cite; how: "
-                       + _methods.SKILL,
+                       + _methods.SKILL, "lands_on_trust": False,
                "validate": _validate_method, "prepare": _prepare_method,
                "stage": _stage_method, "land": _land_method, "retire": _retire_method,
                "unland": _unland_method, "fields": _methods.METHOD_FIELDS,
@@ -2871,17 +2871,18 @@ def _needs_a_human(kind: str, manifest: dict, prepared: dict) -> str | None:
     return None
 
 
-def _auto_approval(caller: identity.Caller) -> tuple[str, str] | None:
-    """Why this caller's submission lands without a reviewer, as (label, note), or None.
+def _auto_approval(caller: identity.Caller, kind: str) -> tuple[str, str] | None:
+    """Why this submission lands without a reviewer, as (label, note), or None.
 
-    GRP_AUTO_APPROVE lands everyone's; the trusted_contributor role in the authorization
-    store lands one person's or one hub's. A store that does not answer trusts nobody, so
-    the submission waits for a reviewer. `_needs_a_human` holds either way."""
+    GRP_AUTO_APPROVE lands everyone's. The trusted_contributor role in the authorization
+    store lands one person's or one hub's data, but not a kind whose row says
+    `lands_on_trust: False` (weights, methods and corrections change what every caller
+    gets). A store that does not answer trusts nobody. `_needs_a_human` holds either way."""
     from .. import authz
     from ..config import get_settings
     if get_settings().grp_auto_approve:
         return "GRP_AUTO_APPROVE on", "this deployment lands contributions without review"
-    if not authz.enabled():
+    if not _KINDS[kind].get("lands_on_trust", True) or not authz.enabled():
         return None
     try:
         trusted = authz.check(authz.user_key(caller), "trusted_contributor", authz.PLATFORM)
@@ -2889,7 +2890,8 @@ def _auto_approval(caller: identity.Caller) -> tuple[str, str] | None:
         return None
     if not trusted:
         return None
-    return "trusted contributor", "this contributor's contributions land without review"
+    return ("trusted contributor",
+            "the contributor holds the trusted_contributor role, so their data lands without review")
 
 
 def _public(rec: dict) -> dict:
@@ -3125,7 +3127,7 @@ def submit(kind: str, manifest, caller: identity.Caller | None = None) -> dict:
         identity.unbind(token)
         store.release_slot(slot)
     rec = store.update_contribution(ident, {"preview": preview})
-    auto_approval = _auto_approval(caller)
+    auto_approval = _auto_approval(caller, kind)
     if auto_approval and hold:
         # Auto-approve lands what a machine can vouch for. A licence that forbids
         # redistribution, or personal data in a document, needs a person to say yes.
