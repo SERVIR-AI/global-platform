@@ -42,6 +42,7 @@ class Adapter(Tx, Protocol):
     list_tables: str        # SQL: the database's tables, one name per row
     list_columns: str       # SQL, one ? for a table: (column, in the primary key or not), in order
     def transaction(self, lock: str) -> ContextManager[Tx]: ...
+    def snapshot(self) -> ContextManager[Tx]: ...
     def ensure_schema(self) -> None: ...
 
 
@@ -164,6 +165,18 @@ class Sqlite:
                 con.execute("COMMIT")
             finally:
                 con.close()                             # without the COMMIT, closing rolls back
+
+    @contextmanager
+    def snapshot(self) -> Iterator[_SqliteTx]:
+        """Reads that all see the file as it was at the first of them: one read transaction."""
+        with _sqlite_errors():
+            con = self._connect()
+            con.isolation_level = None
+            try:
+                con.execute("BEGIN")
+                yield _SqliteTx(con)
+            finally:
+                con.close()
 
     def ensure_schema(self) -> None:
         self._call(lambda con: None)
@@ -312,6 +325,14 @@ class Postgres:
     def transaction(self, lock: str) -> Iterator[_PostgresTx]:
         with _postgres_errors(self._url), self._open().connection() as con, con.transaction():
             _lock(con, lock)
+            yield _PostgresTx(con)
+
+    @contextmanager
+    def snapshot(self) -> Iterator[_PostgresTx]:
+        """Reads that all see the database as it was at the first of them: one REPEATABLE READ,
+        READ ONLY transaction."""
+        with _postgres_errors(self._url), self._open().connection() as con, con.transaction():
+            con.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             yield _PostgresTx(con)
 
     def ensure_schema(self) -> None:
