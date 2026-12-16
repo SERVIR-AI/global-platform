@@ -19,6 +19,7 @@ from __future__ import annotations
 import re
 
 import hashlib
+import logging
 import math
 import os
 from datetime import datetime, timedelta, timezone
@@ -26,6 +27,8 @@ from datetime import datetime, timedelta, timezone
 from .. import store
 from . import catalog_io, fetch_policy, identity, people, prepare, sources
 from . import methods as _methods
+
+log = logging.getLogger(__name__)
 
 _ATTESTED = ("title", "description", "source", "license", "vintage", "countries")
 
@@ -2821,7 +2824,7 @@ def form(kind: str) -> dict:
 _PUBLIC = ("contribution_id", "kind", "status", "title", "contributor_label",
            "created_at", "updated_at", "preview", "landing", "decision_note",
            "reviewer_label", "problems", "held_for_review", "unlanded",
-           "prepared_automatically", "sharing", "authz_pending")
+           "prepared_automatically", "sharing", "authz_pending", "role_not_checked")
 
 
 # A licence that keeps the platform from serving the data on: the platform hosts a
@@ -2887,8 +2890,8 @@ def _needs_a_human(kind: str, manifest: dict, prepared: dict) -> str | None:
     return None
 
 
-def _auto_approval(caller: identity.Caller, kind: str, manifest: dict | None = None
-                   ) -> tuple[str, str] | None:
+def _auto_approval(caller: identity.Caller, kind: str, manifest: dict | None = None,
+                   ident: str | None = None) -> tuple[str, str] | None:
     """Why this submission lands without a reviewer, as (label, note), or None.
 
     GRP_AUTO_APPROVE lands everyone's. The trusted_contributor role in the authorization
@@ -2896,7 +2899,8 @@ def _auto_approval(caller: identity.Caller, kind: str, manifest: dict | None = N
     a kind whose row does not say so waits for a reviewer, so a new kind waits until someone
     decides. Weights say False (two proposals for one hazard replace each other, so a reviewer
     orders them), and a correction lands only of the holder's own record. A store that does
-    not answer trusts nobody. `_needs_a_human` holds either way."""
+    not answer trusts nobody, and the log and the record `ident` say so. `_needs_a_human` holds
+    either way."""
     from .. import authz
     from ..config import get_settings
     if get_settings().grp_auto_approve:
@@ -2907,7 +2911,11 @@ def _auto_approval(caller: identity.Caller, kind: str, manifest: dict | None = N
         return None
     try:
         trusted = authz.check(authz.user_key(caller), "trusted_contributor", authz.PLATFORM)
-    except authz.AuthzUnavailable:
+    except authz.AuthzUnavailable as exc:          # a model without the role answers here too
+        note = f"trusted_contributor not checked, so a reviewer decides: {exc}"
+        log.warning("%s (%s)", note, caller.label)
+        if ident:
+            store.update_contribution(ident, {"role_not_checked": note})
         return None
     if not trusted:
         return None
@@ -3179,7 +3187,7 @@ def submit(kind: str, manifest, caller: identity.Caller | None = None) -> dict:
         identity.unbind(token)
         store.release_slot(slot)
     rec = store.update_contribution(ident, {"preview": preview})
-    auto_approval = _auto_approval(caller, kind, rec["manifest"])
+    auto_approval = _auto_approval(caller, kind, rec["manifest"], ident)
     if auto_approval and hold:
         # Auto-approve lands what a machine can vouch for. A licence that forbids
         # redistribution, or personal data in a document, needs a person to say yes.
@@ -3220,8 +3228,10 @@ def submit(kind: str, manifest, caller: identity.Caller | None = None) -> dict:
                           "next": (f"it is live for {_seen_by(rec)} now — ask a question that "
                                    "uses it. If it is wrong, take it down: contribute_status("
                                    f"contribution_id={ident!r}, action='withdraw')")})
+    rec = store.load_contribution(ident) or rec      # with the note of a role not checked, if any
+    unchecked = f" ({rec['role_not_checked']})" if rec.get("role_not_checked") else ""
     _notify(f"New {kind} contribution staged by {caller.label}: "
-            f"{rec['title']} (id {ident}) — awaiting review")
+            f"{rec['title']} (id {ident}) — awaiting review{unchecked}")
     return auto.said({**_public(rec), "status": "staged",
                       "next": ("test it now — only you and reviewers can see it; a reviewer "
                                "approves or rejects it, and contribute_status shows the "

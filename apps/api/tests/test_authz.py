@@ -298,6 +298,23 @@ def test_a_trusted_contributor_corrects_their_own_record_at_once_and_no_one_else
     assert other["status"] == "staged", other
 
 
+def test_a_role_the_store_cannot_check_shows_in_the_reply_and_the_notice(env, file_host, monkeypatch):
+    """A model without the role: the holder's upload waits, and the reply and the operator notice say why."""
+    authz.write([("user:user_owner", "trusted_contributor", authz.PLATFORM)])
+    real = authz.check
+
+    def no_role(user, relation, obj):
+        if relation == "trusted_contributor":
+            raise authz.AuthzUnavailable("relation 'platform#trusted_contributor' not found")
+        return real(user, relation, obj)
+    monkeypatch.setattr(authz, "check", no_role)
+    said = []
+    monkeypatch.setattr(staging, "_notify", said.append)
+    up = _submit(file_host)
+    assert up["status"] == "staged" and "not found" in up["role_not_checked"], up
+    assert "awaiting review" in said[-1] and "not found" in said[-1]
+
+
 def test_the_model_file_and_the_json_agree():
     """model.fga is the readable twin of what the server loads: same types, relations."""
     import re

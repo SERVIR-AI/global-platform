@@ -128,3 +128,23 @@ def test_a_landed_how_to_test_drops_what_held_only_while_it_waited():
     assert staging._landed_how_to_test(table) == ("call feeds_query(dataset='t') — or filter it, e.g. "
                                                   "feeds_query(dataset='t', params={<column>: <value>, limit: 5})")
     assert staging._landed_how_to_test(feed) == "call feeds_query(dataset='f')"
+
+
+def test_a_role_the_store_cannot_check_is_logged_and_noted_on_the_record(monkeypatch, caplog):
+    """A store that does not answer, or a model without the role, trusts nobody, and says so."""
+    from app import authz
+    from app.contrib import identity
+    owner = identity.Caller("user_owner", "owner@hub.test", False, "bound")
+    monkeypatch.setattr(get_settings(), "grp_auto_approve", False)
+    monkeypatch.setattr(authz, "enabled", lambda: True)
+
+    def down(*args):
+        raise authz.AuthzUnavailable("unknown relation trusted_contributor")
+    monkeypatch.setattr(authz, "check", down)
+    noted = {}
+    monkeypatch.setattr(staging.store, "update_contribution",
+                        lambda ident, fields: noted.setdefault(ident, fields))
+    with caplog.at_level("WARNING", logger=staging.__name__):
+        assert staging._auto_approval(owner, "raster", None, "c1") is None
+    assert "unknown relation" in noted["c1"]["role_not_checked"]
+    assert "trusted_contributor not checked" in caplog.text
