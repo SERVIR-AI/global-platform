@@ -9,6 +9,7 @@ import yaml
 from fastapi.testclient import TestClient
 
 from app.main import app
+from test_operation_ids import served, web_login  # noqa: F401  (the app with web login off and on)
 
 CARD = Path(__file__).resolve().parents[3] / "implementation.yaml"
 
@@ -30,9 +31,10 @@ def test_every_operation_the_card_offers_is_one_the_app_has(card):
     assert not unknown, f"implementation.yaml offers operations the OpenAPI document does not list: {unknown}"
 
 
-def test_the_paths_the_card_gives_answer(card):
-    client = TestClient(app)
+def test_the_paths_the_card_gives_answer_without_a_session(card, served):
+    """With web login on too: whoever reads the card has no session."""
+    client = TestClient(served)
     health = client.get(card["service"]["health"])
     assert health.status_code == 200 and health.json()["status"] == "ok"
     document = client.get(card["service"]["openapi"])
-    assert document.status_code == 200 and document.json() == app.openapi()
+    assert document.status_code == 200 and document.json() == served.openapi()

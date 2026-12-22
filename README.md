@@ -427,7 +427,9 @@ The server plays two roles, each with its own small module:
 **What is gated, and how.** With web login on, `SessionGate`
 (`apps/api/src/app/main.py`) wraps the app. Always open: the public API set
 (`/api/health`, `/api/resolve/*`, `/api/raster/*`,
-`/api/food-security/rag/document/*`), the SPA's static code and host
+`/api/food-security/rag/document/*`), the OpenAPI document (`/openapi.json`,
+the address `implementation.yaml` gives; `/docs` and `/redoc` stay gated), the
+SPA's static code and host
 (`/assets/*`, `/favicon.ico`, `/` — the shell and its signed-out landing page
 carry no data), `/auth/*` and `/.well-known/*` (how a login starts), and `/mcp`
 (which has its own transport-level OAuth). Gated: `/api` data answers

@@ -202,6 +202,23 @@ def test_gate_lets_a_session_through(app):
         assert client.get("/api").status_code == 200
 
 
+def test_gate_opens_the_openapi_document_and_nothing_beside_it(app):
+    """implementation.yaml gives the address of the OpenAPI document, and
+    whoever reads it there has no session. That path alone is public: the pages
+    that draw the document, and any path that only starts like it, stay gated."""
+    a = app()
+    with TestClient(a, follow_redirects=False) as client:
+        document = client.get(a.openapi_url)
+        assert document.status_code == 200
+        assert document.json() == a.openapi()
+        for path in (a.docs_url, a.redoc_url, a.openapi_url + "x",
+                     a.openapi_url + "/", a.openapi_url + "/x"):
+            r = client.get(path)
+            assert r.status_code == 302, path
+            assert r.headers["location"].startswith("/auth/login?next="), path
+        assert client.get("/api").status_code == 401         # data still gated
+
+
 # --- the web UI's /auth surface -------------------------------------------
 
 

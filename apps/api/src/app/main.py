@@ -65,6 +65,13 @@ _PUBLIC_PREFIXES = (
     "/icon-512.png",
 )
 
+# Where the OpenAPI document is served. The gate opens this path too, whole and
+# never as a prefix: implementation.yaml gives the address, and whoever reads
+# the card to learn what the service offers has no session. The document says
+# nothing the public source does not. Nothing under or beside it opens, and
+# /docs and /redoc, the pages that draw it, stay behind the login.
+_OPENAPI_URL = "/openapi.json"
+
 
 class McpPathNormalize:
     """Serve /mcp as well as /mcp/. A Mount matches only the trailing-slash form,
@@ -114,8 +121,8 @@ class StaticOrNotFound:
 
 # /mcp, /auth/* and /.well-known/* always pass the gate: /mcp has its own
 # transport-level OAuth, and /auth/* and /.well-known/* are how a login is
-# started and discovered. _PUBLIC_PREFIXES, the SPA host at "/" and /assets/*
-# are the public-by-design exceptions.
+# started and discovered. _PUBLIC_PREFIXES, the OpenAPI document, the SPA host
+# at "/" and /assets/* are the public-by-design exceptions.
 
 
 def _header(scope: Scope, name: bytes) -> bytes:
@@ -127,9 +134,10 @@ def _header(scope: Scope, name: bytes) -> bytes:
 
 class SessionGate:
     """Requires a session cookie for everything except the public set: the
-    always-open prefixes and SPA assets above, /mcp (the transport's own OAuth),
-    /auth/* and /.well-known/* (how a login starts), and the SPA host at "/",
-    whose shell and signed-out landing page carry no data.
+    always-open prefixes and SPA assets above, the OpenAPI document, /mcp (the
+    transport's own OAuth), /auth/* and /.well-known/* (how a login starts),
+    and the SPA host at "/", whose shell and signed-out landing page carry no
+    data.
 
     Raw ASGI, so the MCP transport keeps streaming. Gated UI paths (GET/HEAD)
     redirect to /auth/login; /api and everything else gets a 401.
@@ -168,7 +176,7 @@ class SessionGate:
 
     async def _authorized(self, scope: Scope) -> bool:
         path = scope.get("path", "")
-        if path.startswith(_PUBLIC_PREFIXES):
+        if path.startswith(_PUBLIC_PREFIXES) or path == _OPENAPI_URL:
             return True
         # The no-slash form must be public too, or StaticFiles never gets to
         # redirect it to /runbook/.
@@ -237,7 +245,8 @@ def create_app() -> FastAPI:
     """Build the app: CORS, the /api router, the /mcp transport, and the web app."""
     settings = get_settings()
 
-    app = FastAPI(title=settings.app_name, version=__version__, lifespan=_lifespan)
+    app = FastAPI(title=settings.app_name, version=__version__, lifespan=_lifespan,
+                  openapi_url=_OPENAPI_URL)
     _timestamp_uvicorn_logs()
 
     # Standard-app login (web_auth.py): built only when the OAuth switch and a
