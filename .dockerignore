@@ -21,6 +21,9 @@
 !.claude/skills/trace-emit
 !.claude/skills/trace-visualize
 !.claude/skills/contribute-logic
+# The implementation card. No COPY takes it yet: it is allowed so that the build which
+# puts the card in the image finds it in the context.
+!implementation.yaml
 
 # Runtime data the contribution gate owns: mounted on the host, never baked.
 conf/*.contrib.yml
