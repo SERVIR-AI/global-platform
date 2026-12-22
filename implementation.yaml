@@ -1,0 +1,14 @@
+# The card the platform registry's entry gate reads: how this service is called (issue #136).
+# The MCP endpoint at /mcp is deliberately not described: the card has no field for it yet.
+name: global-platform
+
+service:
+  openapi: /openapi.json
+  health: /api/health
+  # The operations offered through MCP and the SDK, by the operation_id each route sets in code.
+  expose:
+    - operation_id: get_receipt
+    - operation_id: get_report
+    - operation_id: get_pack
+    - operation_id: list_receipts
+    - operation_id: list_places

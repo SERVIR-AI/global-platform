@@ -19,7 +19,7 @@ _SLUG = re.compile(r"[a-z0-9-]+")
 _LAYER = re.compile(r"[a-z0-9_]+")
 
 
-@router.get("/raster/{slug}/{layer}.tif")
+@router.get("/raster/{slug}/{layer}.tif", operation_id="get_raster")
 def raster(slug: str, layer: str, request: Request) -> FileResponse:
     """Stream a clipped hazard raster (EPSG:4326). 404 if the place wasn't queried yet,
     and 404 too when the layer is a contribution this caller may not view: the bytes

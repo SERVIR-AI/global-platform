@@ -146,10 +146,10 @@ class WebAuth:
     # -- the routes ---------------------------------------------------------
 
     def add_routes(self, app: FastAPI) -> None:
-        app.add_api_route("/auth/login", self.login, methods=["GET"])
-        app.add_api_route("/auth/callback", self.callback, methods=["GET"])
-        app.add_api_route("/auth/logout", self.logout, methods=["POST"])
-        app.add_api_route("/auth/me", self.me, methods=["GET"])
+        app.add_api_route("/auth/login", self.login, methods=["GET"], operation_id="start_login")
+        app.add_api_route("/auth/callback", self.callback, methods=["GET"], operation_id="finish_login")
+        app.add_api_route("/auth/logout", self.logout, methods=["POST"], operation_id="end_session")
+        app.add_api_route("/auth/me", self.me, methods=["GET"], operation_id="get_session")
 
     def me(self, request: Request):
         """Who this request is, for the web UI: 200 with the session's sub/email,

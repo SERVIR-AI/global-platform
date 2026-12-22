@@ -6,7 +6,7 @@ from ...config import get_settings
 router = APIRouter()
 
 
-@router.get("/health")
+@router.get("/health", operation_id="get_health")
 def health() -> dict:
     """Liveness plus what is running: the app name, the default provider, the version,
     and the commit and image digest it was built and deployed from (empty on a checkout),
