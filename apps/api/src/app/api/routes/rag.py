@@ -61,7 +61,7 @@ def _refuse_unless_visible(corpus: Corpus, doc_id: str, request: Request | None 
         raise HTTPException(status_code=404, detail="unknown doc_id")
 
 
-@router.get("/{corpus_name}/document/{doc_id}")
+@router.get("/{corpus_name}/document/{doc_id}", operation_id="get_corpus_document")
 def archived_document(corpus_name: str, doc_id: str, request: Request = None):
     """Serve the archived original — the exact bytes the cited text was extracted
     from, immune to the source URL rotting or being overwritten upstream."""

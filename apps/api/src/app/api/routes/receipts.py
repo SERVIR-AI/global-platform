@@ -32,7 +32,7 @@ def _readable_anywhere(response: Response) -> None:
     response.headers["Vary"] = "Origin"
 
 
-@router.get("/receipt/{receipt_id}")
+@router.get("/receipt/{receipt_id}", operation_id="get_receipt")
 def resolve_receipt(receipt_id: str, response: Response) -> dict:
     """The shareable proof: question, pack, verdict, sources, claim scope, and the
     hash of the exact text that passed. Claim-scoped on purpose — it attests
@@ -47,7 +47,7 @@ def resolve_receipt(receipt_id: str, response: Response) -> dict:
     return {**receipt, **record.replay_view(receipt)}
 
 
-@router.get("/report/{report_id}")
+@router.get("/report/{report_id}", operation_id="get_report")
 def resolve_report(report_id: str, response: Response) -> dict:
     """The gate's verdict and per-check detail, plus the full verified text."""
     _readable_anywhere(response)
@@ -57,7 +57,7 @@ def resolve_report(report_id: str, response: Response) -> dict:
     return report
 
 
-@router.get("/pack/{pack_id}")
+@router.get("/pack/{pack_id}", operation_id="get_pack")
 def resolve_pack(pack_id: str, response: Response) -> dict:
     """The evidence a claim was written from — the terminus of a trace-back."""
     _readable_anywhere(response)
@@ -67,7 +67,7 @@ def resolve_pack(pack_id: str, response: Response) -> dict:
     return pack
 
 
-@router.get("/receipts")
+@router.get("/receipts", operation_id="list_receipts")
 def list_receipts(response: Response, place: str | None = None, pack: str | None = None,
                   limit: int = 20) -> dict:
     """Receipts already minted for an area (or a pack), newest first — a living page
@@ -81,7 +81,7 @@ def list_receipts(response: Response, place: str | None = None, pack: str | None
                         "platform and the answer is minted here"} if not rows else {})}
 
 
-@router.get("/places")
+@router.get("/places", operation_id="list_places")
 def list_places(response: Response, layer: str | None = None) -> dict:
     """Every contributed boundary a question can name, with each name's area and size
     class — the same living list resolve_place_time(list=...) returns, for pages."""

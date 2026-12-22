@@ -297,7 +297,7 @@ def create_app() -> FastAPI:
     # no credential. Added before the static mount so "/" cannot swallow them.
     app.router.routes.extend(auth.well_known_routes(mcp.auth))
 
-    @app.get("/api")
+    @app.get("/api", operation_id="get_api_root")
     def api_root() -> dict:
         return {"service": settings.app_name, "mcp": "/mcp", "docs": "/docs"}
 
@@ -313,7 +313,7 @@ def create_app() -> FastAPI:
         app.mount("/", StaticOrNotFound(app, StaticFiles(directory=web_dist, html=True)),
                   name="web")
     else:
-        @app.get("/")
+        @app.get("/", operation_id="get_root")
         def root() -> dict:
             return {"service": settings.app_name, "mcp": "/mcp", "docs": "/docs"}
 

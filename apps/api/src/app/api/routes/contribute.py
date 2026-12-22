@@ -79,7 +79,7 @@ async def _manifest_text(request: Request, file: UploadFile | None) -> str:
         raise HTTPException(status_code=400, detail="manifest must be UTF-8 text (YAML or JSON)")
 
 
-@router.post("")
+@router.post("", operation_id="submit_contribution")
 async def submit(request: Request, kind: str = Query("", description="optional; else the "
                                                      "manifest's top-level `kind`"),
                  file: UploadFile | None = File(None)):
@@ -93,7 +93,7 @@ async def submit(request: Request, kind: str = Query("", description="optional; 
     return staging.submit(kind, text, caller=caller)
 
 
-@router.get("/{contribution_id}")
+@router.get("/{contribution_id}", operation_id="get_contribution")
 async def status(contribution_id: str, request: Request):
     """The state of one contribution you can see — for a server that polls."""
     caller = await _caller(request)

@@ -35,7 +35,7 @@ def _report_json(report, layer: str | None) -> dict:
     }
 
 
-@router.post("/tiffs")
+@router.post("/tiffs", operation_id="upload_tiff")
 async def upload_tiff(file: UploadFile = File(...), thread_id: str = Form(...),
                       hazard_label: str = Form(...), severity_scale: str = Form("0-5")) -> dict:
     ext = os.path.splitext(file.filename or "")[1].lower()

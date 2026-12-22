@@ -51,7 +51,7 @@ def _choices(awaiting: dict | None) -> list[dict] | None:
             for i, (key, *_rest) in enumerate(options)]
 
 
-@router.post("/chat", response_model=ChatResponse)
+@router.post("/chat", response_model=ChatResponse, operation_id="post_chat")
 def chat(request: ChatRequest) -> ChatResponse:
     settings = get_settings()
     provider = request.provider or settings.default_provider

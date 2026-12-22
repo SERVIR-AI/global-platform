@@ -77,14 +77,14 @@ def _fetch_document(url: str) -> tuple[bytes, str]:
     raise HTTPException(status_code=502, detail=f"too many redirects fetching {url}")
 
 
-@router.get("/health")
+@router.get("/health", operation_id="get_food_security_health")
 def health() -> dict:
     """Liveness for the food-security module + the upstream source it wraps."""
     return {"status": "ok", "module": "food-security",
             "source": get_settings().cropmonitor_url}
 
 
-@router.get("/conditions")
+@router.get("/conditions", operation_id="get_food_security_conditions")
 def conditions(crop: str | None = None, month: str | None = None,
                place: str | None = None, geometry: bool = False) -> dict:
     """Per-region crop-condition assessments for a month (default: latest published)."""
@@ -140,7 +140,7 @@ def _require_provenance(metadata: dict, url: str | None) -> None:
                                        f"got {metadata[field]!r}")
 
 
-@router.post("/rag/ingest")
+@router.post("/rag/ingest", operation_id="ingest_food_security_document")
 def rag_ingest(req: IngestRequest) -> dict:
     """Fetch/take one document -> extract -> chunk -> embed -> persist.
     Idempotent per document text."""
@@ -170,7 +170,7 @@ def rag_ingest(req: IngestRequest) -> dict:
         raise HTTPException(status_code=502, detail=f"embedding call failed: {exc}") from exc
 
 
-@router.get("/rag/search")
+@router.get("/rag/search", operation_id="search_food_security_documents")
 def rag_search(q: str, k: int = Query(default=5, ge=1, le=50),
                country: str | None = None, crop: str | None = None,
                temporal: str | None = None, doc_type: str | None = None) -> dict:
@@ -239,7 +239,7 @@ class BriefRequest(BaseModel):
     calendar_crop: str | None = None
 
 
-@router.post("/chat")
+@router.post("/chat", operation_id="post_food_security_chat")
 def food_security_chat(req: BriefRequest) -> dict:
     """The El Nino brief: parse -> evidence pack (conditions + two retrieval
     slices) -> grounded cited synthesis -> blocking groundedness check."""
@@ -264,7 +264,7 @@ def food_security_chat(req: BriefRequest) -> dict:
     return out
 
 
-@router.get("/calendar")
+@router.get("/calendar", operation_id="get_food_security_calendar")
 def get_crop_calendar() -> dict:
     """The hub-default crop calendars (conf/crop_calendar.yml) the UI editor loads."""
     return {"calendar": crop_calendar.load(),
@@ -279,7 +279,7 @@ def _doc_trace(corpus: Corpus, doc_id: str, metadata: dict) -> dict:
             "doc_id": doc_id}
 
 
-@router.get("/rag/documents")
+@router.get("/rag/documents", operation_id="list_food_security_documents")
 def rag_documents() -> dict:
     """The library catalog — the explicit boundary on where information comes from.
     Every entry carries its live source URL and our archived copy."""
@@ -312,7 +312,7 @@ def _refuse_unless_visible(corpus: Corpus, doc_id: str, request: Request | None 
         raise HTTPException(status_code=404, detail="unknown doc_id")
 
 
-@router.get("/rag/document/{doc_id}")
+@router.get("/rag/document/{doc_id}", operation_id="get_food_security_document")
 def rag_document(doc_id: str, request: Request = None):
     """Serve the archived original — the exact bytes the cited text was extracted
     from, immune to the source URL rotting or being overwritten upstream."""
