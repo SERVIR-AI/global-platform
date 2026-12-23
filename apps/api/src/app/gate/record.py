@@ -156,20 +156,27 @@ def _verdict(pack: dict, rid: str) -> dict:
                      "and link this resolver, which re-resolves it live")}
 
 
-def _render_with(pack: dict, rid: str) -> dict:
+# What a preview's reply holds where the resolver link and the embeds would be.
+_NOT_WHILE_A_PREVIEW = ("this receipt is a PREVIEW: its resolver link and its embeds read the "
+                        "public routes, which do not serve a preview, so none is offered until "
+                        "it is open to everyone (staged_note says who can open it and why)")
+
+
+def _render_with(pack: dict, rid: str, public: bool = True) -> dict:
     """Which platform components display THIS receipt — dispatched on the pack.
     Review: the hardcoded FS block pointed risk receipts at the provenance graph
     (food-security furniture lanes) and never mentioned the map recorded on the
-    pack precisely to be its replay visual."""
+    pack precisely to be its replay visual. Not `public` (a preview that is not open
+    to everyone): nothing here points at the resolver or an embed."""
     out = {
-        "verdict": _verdict(pack, rid),
+        "verdict": _verdict(pack, rid) if public else {"note": _NOT_WHILE_A_PREVIEW},
         "sources": {"tool": "ui_component", "component": "source_card",
                     "note": "one card per numbered source; copy-owned recipe"},
         "note": ("Do not hand-roll a chart, graph or map for this. Call ui_catalog "
                  "to see every component, then ui_embed for anything showing a "
                  "verdict and ui_component for anything you own outright."),
     }
-    if pack.get("viz") is not None:
+    if public and pack.get("viz") is not None:
         out["map"] = {"tool": "ui_embed", "component": "hazard_map",
                       "receipt_id": rid,
                       # The address itself, not just the tool to call for it. A panel
@@ -192,10 +199,10 @@ def _render_with(pack: dict, rid: str) -> dict:
                          "note": "one grid per layer, clipped to the pack's area, with its "
                                  "unit, source, vintage, validation and no-data; draw it with "
                                  "the declared range or legend, never an invented scale"}
-    if "provenance_graph" in _offered(pack):
+    if public and "provenance_graph" in _offered(pack):
         out["provenance"] = {"tool": "ui_embed", "component": "provenance_graph",
                              "receipt_id": rid}
-    else:
+    elif public:
         out["provenance_note"] = ("provenance_graph is not offered for this pack: its pack row "
                                   "lists no such component (its lanes fit other evidence)")
     return out
@@ -218,12 +225,14 @@ def replay_view(receipt: dict) -> dict:
     if pack is None:
         return {"replay_note": ("the evidence pack behind this receipt is no longer "
                                 "stored, so the map and evidence views cannot be rebuilt")}
-    view = {"render_with": _render_with(pack, rid),
-            "public_resolver": _resolver_url(rid), **preview_now(receipt)}
+    # A preview holds no link that reads the public routes until it is open to everyone.
+    public = store.open_to_everyone(receipt)
+    view = {"render_with": _render_with(pack, rid, public),
+            **({"public_resolver": _resolver_url(rid)} if public else {}), **preview_now(receipt)}
     report = store.load_report(receipt["report_id"]) if receipt.get("report_id") else None
     if report is not None:
         view.update(gate_notes(report.get("checks")))
-    if pack.get("viz") is not None:
+    if public and pack.get("viz") is not None:
         view["map_url"] = _embed_url("hazard_map", rid)
     if pack.get("layers"):
         # Recompute each layer's fingerprint from the stored pack alone: the values a
@@ -522,20 +531,23 @@ def record(pack_id: str | None = None, report_id: str | None = None,
            if pack.get("staged_by") else {}),
     }
     rid = store.save_receipt(receipt)
-    shown = _render_with(pack, rid)
+    # A preview says so and holds no link that reads the public routes, under any key,
+    # until it is open to everyone: the resolver and the embeds do not serve it.
+    public = store.open_to_everyone(receipt)
+    shown = _render_with(pack, rid, public)
     return {"status": "ok", "receipt_id": rid,
-            "answer_status": loop.RECEIPT_NEEDS_SHOWING,
-            "next_step": loop.after_record(rid, shown["verdict"]),
+            "answer_status": loop.RECEIPT_NEEDS_SHOWING if public else loop.PREVIEW_NEEDS_SAYING,
+            "next_step": loop.after_record(rid, shown["verdict"], preview=not public),
             "resolve_with": "record_receipt(receipt_id=...)",
             # The HTTP resolver a browser can reach. Consumers MUST point trust chrome
             # here: a verdict a consuming app serves about itself attests nothing.
             # Still a declared gap: this is a local/deployed platform URL, not yet a
             # public link that survives copy-paste outside the network.
-            "public_resolver": _resolver_url(rid),
+            **({"public_resolver": _resolver_url(rid)} if public else {}),
             # The map as a link anyone can open in a browser tab, when the pack
             # recorded one. Same live-resolving surface as the embed, full size.
             **({"map_url": _embed_url("hazard_map", rid)}
-               if (pack or {}).get("viz") is not None else {}),
+               if public and (pack or {}).get("viz") is not None else {}),
             # HOW TO SHOW THIS, using the platform's own UI capability rather than
             # a visualisation the caller invents. `provenance_graph` is
             # receipt_bound and delivered as an EMBED, so it re-resolves its state

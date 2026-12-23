@@ -352,8 +352,8 @@ def _coarse(gj, tol: float):
     return gj
 
 
-def _loop_trace(pack: dict, publish_started: datetime,
-                verify_ms: float, record_ms: float, receipt_id: str | None) -> dict:
+def _loop_trace(pack: dict, publish_started: datetime, verify_ms: float, record_ms: float,
+                receipt_id: str | None, public: bool = True) -> dict:
     """The platform's own execution trace for this answer — the governed loop's
     counterpart to the web app's per-turn trace envelope. It attests ONLY what the
     platform executed: the gather, the gate, the mint. The drafting step between
@@ -392,7 +392,9 @@ def _loop_trace(pack: dict, publish_started: datetime,
     steps.append({"step": "record", "tool": "publish_answer",
                   "duration_ms": record_ms,
                   "summary": (f"receipt {receipt_id} minted — replayable and "
-                              "publicly resolvable")})
+                              "publicly resolvable" if public else
+                              f"receipt {receipt_id} minted — a PREVIEW, replayable but "
+                              "not open to everyone yet")})
     return {"steps": steps,
             "note": ("platform execution only — timings cover what ran here; the "
                      "draft step is the consumer's and is declared, not measured")}
@@ -441,7 +443,8 @@ def answer(pack_id: str, draft: str, question: str | None = None) -> dict:
             # then has nothing to restate answers with a bare embed and two lines.
             "insight": _insight(pack_id, draft),
             "trace": _loop_trace(store.load_pack(pack_id) or {}, publish_started,
-                                 verify_ms, record_ms, r.get("receipt_id")),
+                                 verify_ms, record_ms, r.get("receipt_id"),
+                                 public="public_resolver" in r),
             "report_id": v["report_id"], "draft_sha256": v["draft_sha256"],
             "evidence_tier": v["evidence_tier"],
             "numbers_unverified_recorded": v["numbers_unverified_recorded"],

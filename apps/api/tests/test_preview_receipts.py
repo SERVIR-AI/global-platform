@@ -12,6 +12,7 @@ links and the sharing levels are read from the running registries.
 """
 import json
 import shutil
+from urllib.parse import urlsplit
 
 import numpy as np
 import pytest
@@ -25,10 +26,11 @@ from app.config import get_settings
 from app.contrib import fetch_policy, identity, staging
 from app.gate import publish, record
 from app.geo import vectors as vector_registry
-from app.mcp import assemble, compose, methods_step, packs, registry
+from app.mcp import assemble, compose, loop, methods_step, packs, registry, tooltext
 from app.packs.food_security import synthesis as food_security
 from app.packs.risk import synthesis as risk
 from app.rag.embed import ProviderEmbedder
+from app.ui import ui
 
 from test_authz import fga_server  # noqa: F401  (a local in-memory OpenFGA, one per module)
 from test_compose import _FakeClient, _FakeResp, _FakeToolCall, _wire
@@ -978,3 +980,88 @@ def test_approved_below_public_the_note_says_why_the_answer_is_not_open_to_every
     assert "back with its asker and reviewers only" in note
     assert f"contribution {weights} was approved at the {level} level, then taken down" in note
     assert _who(out) == set()
+
+
+# --------------------------------------------------------------------------- what its reply holds
+
+# What a link to the public routes looks like, from the resolver's router and the theme's embed address.
+PUBLIC_ROUTES = ("/api" + receipt_routes.router.prefix + "/",
+                 ui.tokens()["product"]["embed_base"]["path"].split("{")[0])
+
+
+def _public_links(reply, path=""):
+    """Every place in a reply that hands out a way to the public routes: an address of the
+    resolver or of an embed, under whatever key, and a ui_embed call."""
+    found = []
+    if isinstance(reply, dict):
+        if reply.get("tool") == "ui_embed":
+            found.append(path)
+        for key, value in reply.items():
+            found += _public_links(value, f"{path}.{key}" if path else key)
+    elif isinstance(reply, list):
+        for i, value in enumerate(reply):
+            found += _public_links(value, f"{path}[{i}]")
+    elif isinstance(reply, str) and any(route in reply for route in PUBLIC_ROUTES):
+        found.append(path)
+    return found
+
+
+def test_a_previews_reply_says_so_and_holds_no_link_to_the_public_routes(case, web):
+    """At publish and at every resolve. The resolver and the embeds read the public routes,
+    which do not serve a preview, so a link to them fails for its own asker too."""
+    cid = case.contribute()
+    out = _publish(case.ask())
+    assert web.codes(out) == HIDDEN
+    assert out["answer_status"].startswith("PREVIEW") and "not open to everyone" in out["answer_status"]
+    record_step = out["trace"]["steps"][-1]["summary"]
+    assert "PREVIEW" in record_step and "publicly resolvable" not in record_step
+    for reply in (out, _read(out)):                               # the publish reply, then a resolve
+        assert _public_links(reply) == [], reply.get("staged_note")
+        assert not {"public_resolver", "map_url"} & set(reply)
+        assert reply["staged_note"].startswith("PREVIEW") and "PREVIEW" in reply["render_with"]["verdict"]["note"]
+        assert not {"map", "provenance", "provenance_note"} & set(reply["render_with"])
+    assert "PREVIEW" in out["next_step"]["if_building_a_web_page"]["note"]
+
+    assert _approve(cid)                                          # open to everyone: the links are back
+    opened = _read(out, OUTSIDER)
+    link = web.get(urlsplit(opened["public_resolver"]).path)
+    assert link.status_code == 200 and link.json()["receipt_id"] == out["receipt_id"]
+    assert {"public_resolver", "render_with.verdict"} <= {p.rsplit(".url", 1)[0] for p in _public_links(opened)}
+    assert (store._stored("packs", out["pack_id"]).get("viz") is None) is ("map_url" not in opened)
+    assert _public_links(link.json()) == _public_links(opened)
+    # a receipt minted from the opened pack is marked like it and open like it: its reply says so
+    minted = _as(OUTSIDER, lambda: publish.answer(out["pack_id"], opened["insight"]["brief"], "Again?"))
+    assert minted["status"] == "ok" and minted["staged_by"] == REVIEWER.id
+    assert minted["staged_note"].startswith("Open to everyone")
+    assert minted["answer_status"] == loop.RECEIPT_NEEDS_SHOWING
+    assert minted["trace"]["steps"][-1]["summary"].endswith("replayable and publicly resolvable")
+    assert web.get(urlsplit(minted["public_resolver"]).path).json()["receipt_id"] == minted["receipt_id"]
+
+    again = _publish(case.ask(), cite=1)                          # asked again now: never a preview
+    assert "staged_by" not in again and "staged_note" not in again
+    assert again["answer_status"] == loop.RECEIPT_NEEDS_SHOWING
+    assert again["trace"]["steps"][-1]["summary"].endswith("replayable and publicly resolvable")
+    assert again["public_resolver"].endswith(LINKS["receipt"].format(receipt_id=again["receipt_id"]))
+
+
+@needs_openfga
+def test_a_receipt_opened_below_public_still_says_it_is_a_preview(store_on, hub, web):
+    """Open for the readers its level admits, it is not open to everyone: the public routes
+    still refuse it, so its reply to those readers holds no link to them either."""
+    cid = hub.document("below", visibility="platform")
+    out = _publish(_ask())
+    assert _approve(cid)
+    reply = _read(out, OUTSIDER)
+    assert reply["status"] == "ok" and web.codes(out) == HIDDEN
+    assert _public_links(reply) == [] and reply["staged_note"].startswith("PREVIEW")
+    again = _as(OUTSIDER, lambda: publish.answer(out["pack_id"], reply["insight"]["brief"], "Again?"))
+    assert again["status"] == "ok" and again["answer_status"] == loop.PREVIEW_NEEDS_SAYING
+    assert _public_links(again) == [] and web.codes(again) == HIDDEN
+
+
+def test_the_record_receipt_description_says_who_opens_a_preview():
+    """The tool's description is where a client learns the exception to a public link."""
+    said = tooltext.receipt()
+    assert "PREVIEW" in said and "for its asker and reviewers" in said
+    assert "contributor and reviewers only" not in said
+    assert "no `public_resolver` and no embed" in said and "`staged_note`" in said
