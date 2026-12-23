@@ -218,6 +218,20 @@ def _isolate_methods(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _staged_contributions_end_with_the_test():
+    """The staged indexes are one per process: what a test stages is taken out again when it
+    ends, so no later test's caller finds another test's waiting upload in its pack."""
+    from app.contrib import staging
+    indexes = {name: index for name, index in vars(staging).items()
+               if name.startswith("STAGED_") and isinstance(index, dict)}
+    before = {name: dict(index) for name, index in indexes.items()}
+    yield
+    for name, index in indexes.items():
+        index.clear()
+        index.update(before[name])
+
+
+@pytest.fixture(autouse=True)
 def _redirect_traces(tmp_path, monkeypatch):
     """Keep trace writes out of the repo's cache/ during tests."""
     monkeypatch.setattr(get_settings(), "traces_dir", tmp_path / "traces")
