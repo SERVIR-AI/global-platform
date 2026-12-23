@@ -13,6 +13,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Response
 
 from ...gate import record
+from ...mcp import budget
 from ... import store
 
 router = APIRouter(prefix="/resolve")
@@ -38,13 +39,14 @@ def resolve_receipt(receipt_id: str, response: Response) -> dict:
     hash of the exact text that passed. Claim-scoped on purpose — it attests
     traceability to the evidence pack, NOT the truth of the sources."""
     _readable_anywhere(response)
-    receipt = store.load_receipt(receipt_id)
-    if receipt is None:
-        raise HTTPException(status_code=404, detail=f"unknown receipt {receipt_id!r}")
-    # A shared receipt has to arrive with its map and its evidence views, exactly
-    # as it did when it was minted. These are derived, not stored, so they stay
-    # live rather than freezing a view into the row.
-    return {**receipt, **record.replay_view(receipt)}
+    with budget.snapshot():             # one look: the receipt, its pack and its report
+        receipt = store.load_receipt(receipt_id)
+        if receipt is None:
+            raise HTTPException(status_code=404, detail=f"unknown receipt {receipt_id!r}")
+        # A shared receipt has to arrive with its map and its evidence views, exactly
+        # as it did when it was minted. These are derived, not stored, so they stay
+        # live rather than freezing a view into the row.
+        return {**receipt, **record.replay_view(receipt)}
 
 
 @router.get("/report/{report_id}")

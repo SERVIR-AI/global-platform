@@ -17,6 +17,7 @@ behind it is an adapter (db.py), so callers never talk to the database themselve
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
@@ -26,6 +27,7 @@ from pathlib import Path
 
 from ..config import get_settings
 from ..geo.namekey import name_key
+from ..mcp import budget
 from . import db
 from .db import StoreBusy, StoreError  # noqa: F401  (callers catch store.StoreBusy)
 
@@ -91,23 +93,104 @@ def _save(table: str, obj: dict, id_field: str) -> str:
     return ident
 
 
-def _load(table: str, ident: str) -> dict | None:
+def _stored(table: str, ident: str) -> dict | None:
+    """The record as it is stored, whoever asks: `_load` decides who gets it."""
     assert table in _TABLES
     if not ident or not _ID.fullmatch(ident):
         return None
     rows = _db().run(f"SELECT body FROM {table} WHERE id = ?", (ident,))
-    if not rows:
-        return None
-    body = json.loads(rows[0][0])
-    # A PREVIEW object (a pack citing a staged contribution, and the reports and
-    # receipts minted from it) resolves only for its contributor and reviewers.
-    # To anyone else it does not exist — the same answer as an unknown id, so a
-    # guessed id reveals nothing (contrib/identity.py, the visibility rule).
-    if body.get("staged_by"):
+    return json.loads(rows[0][0]) if rows else None
+
+
+def _load(table: str, ident: str) -> dict | None:
+    body = _stored(table, ident)
+    # A PREVIEW record (a pack that held a contribution awaiting review, and the reports and
+    # receipts minted from it) resolves for its asker and for reviewers, and for any other
+    # reader once every contribution its pack waited for is approved and that reader may
+    # view it: everyone, when a reader who is nobody in particular may. To anyone else it
+    # does not exist — the same answer as an unknown id, so a guessed id reveals nothing
+    # (contrib/identity.py, the visibility rule). It is returned as stored, mark included,
+    # so a report or receipt minted from it inherits the mark.
+    if body and body.get("staged_by"):
         from ..contrib import identity
-        if not identity.current().may_see(body["staged_by"]):
+        reader = identity.current()
+        if not (reader.may_see(body["staged_by"]) or open_to_everyone(body)
+                or reader.source != "anonymous" and _admits(reader, body)):
             return None
     return body
+
+
+@functools.lru_cache(maxsize=4096)
+def _named(pack_id: str) -> tuple:
+    """((contribution id, (citation numbers)), ...): the contributions a stored pack's
+    citations name as waited for (contrib/staging.waited_for). A stored pack never changes,
+    so each is read and scanned once per process; one that is not stored is looked up again."""
+    from ..contrib import staging
+    pack = _stored("packs", pack_id)
+    if pack is None:
+        raise LookupError(pack_id)
+    rows: dict = {}
+    for c in pack.get("citations") or []:
+        for cid in staging.waited_for(c) if isinstance(c, dict) else ():
+            rows.setdefault(cid, []).append(c.get("n"))
+    return tuple((cid, tuple(ns)) for cid, ns in rows.items())
+
+
+@budget.once
+def _state_and_level(contribution_id: str | None) -> tuple:
+    """(state, level) of one contribution, from its own record: read once per request."""
+    rec = (load_contribution(contribution_id) if contribution_id else None) or {}
+    status, sharing = rec.get("status"), rec.get("sharing")
+    return ("waiting" if status == "pending" else
+            "taken down" if status in ("withdrawn", "rejected") and rec.get("landing") else
+            status or "unknown",
+            sharing.get("visibility") if isinstance(sharing, dict) else None)
+
+
+def waited_for(record: dict) -> list[dict]:
+    """What became of each contribution the pack of a preview record (the pack itself, or a
+    report or receipt minted from it) was waiting for when it was built: one row each,
+    {contribution_id, citations, state, level}, read from the pack's citations
+    (contrib/staging.waited_for) and from each contribution's own record. `state` is waiting,
+    approved, taken down (approved once and removed since: removal never rewrites history,
+    contrib/removal.py), withdrawn, rejected, failed or unknown; `level` is the sharing level
+    the record holds. A waiting citation that left no id gives a row with none. Inside a
+    request (a budget snapshot) each contribution's record is read once, however many
+    records name it."""
+    try:
+        named = _named(record["pack_id"]) if record.get("pack_id") else ()
+    except LookupError:
+        named = ()
+    return [{"contribution_id": cid, "citations": list(ns), "state": state, "level": level}
+            for cid, ns in named for state, level in (_state_and_level(cid),)]
+
+
+def _admits(reader, record: dict) -> bool:
+    """The read rule for a reader who is neither the asker nor a reviewer: every contribution
+    the record's pack waited for is approved, and this reader may view each, as things stand
+    at this read. An approved one is asked of the authorization layer, one check each
+    (Caller.can_view: with the store off approval is enough; while it does not answer, the
+    record stays hidden). One taken down after approval is read from its own record, since
+    the authorization store has forgotten it: it still counts when it was public, for
+    everyone, and otherwise the record is back with its asker and reviewers."""
+    from .. import authz
+    waited = waited_for(record)
+    for row in waited:
+        if row["state"] == "approved":
+            if not reader.can_view(row["contribution_id"]):
+                return False
+        elif not (row["state"] == "taken down" and (row["level"] == "public" or not authz.enabled())):
+            return False
+    return bool(waited)
+
+
+def open_to_everyone(record: dict) -> bool:
+    """Whether a pack, report or receipt resolves for a reader who is nobody in particular,
+    and so for every reader: it was never a preview, or the read rule admits such a reader."""
+    if not record.get("staged_by"):
+        return True
+    from ..contrib import identity
+    return _admits(identity.NOBODY, record)
 
 
 def _inherit_preview(obj: dict) -> dict:
@@ -144,44 +227,45 @@ def load_report(report_id: str) -> dict | None:
     return _load("reports", report_id)
 
 
+@budget.snapshot()                              # one look: a preview met here is decided once
 def latest_receipt_id(pack: str | None = None) -> str | None:
     """Most recent receipt — the pack manifest points at it as a REAL worked example
     (so a builder resolves a genuine receipt instead of faking a payload). With
     `pack`, only a receipt minted on that pack: a land-cover receipt is no worked
     example of a food-security answer."""
     rows = _db().run("SELECT id, body FROM receipts ORDER BY created_at DESC LIMIT 200")
-    for ident, body in rows:                    # never advertise someone's preview
+    for ident, body in rows:
         rec = json.loads(body)
-        if rec.get("staged_by"):
-            continue
         if pack is not None:
             pk = rec.get("pack")
-            if pk is None and rec.get("pack_id"):
-                p = load_pack(rec["pack_id"]) or {}
-                pk = p.get("pack")
+            if pk is None and rec.get("pack_id"):       # its name only: nothing of it is served
+                pk = (_stored("packs", rec["pack_id"]) or {}).get("pack")
             if pk != pack:
                 continue
+        if not open_to_everyone(rec):               # never advertise someone's preview
+            continue
         return ident
     return None
 
 
+@budget.snapshot()                              # one look: a preview met here is decided once
 def list_receipts(place: str | None = None, pack: str | None = None, limit: int = 20) -> list[dict]:
     """Receipts already minted for an area, newest first — what a living page shows
     instead of computing anything: the question, the pack, the target and whether it
     passed. `place` matches the target's place by name (name_key's rule);
-    `pack` narrows to one domain pack. Previews (a pack citing a staged contribution)
-    are never listed, the same rule as a direct load."""
+    `pack` narrows to one domain pack. A preview (a pack that held a contribution awaiting
+    review) is listed only once it is open to everyone, whoever asks."""
     want = name_key(place) if place else None
     rows = _db().run("SELECT id, created_at, body FROM receipts ORDER BY created_at DESC LIMIT 500")
     out = []
     for ident, created, body in rows:
         rec = json.loads(body)
-        if rec.get("staged_by"):
-            continue
         if pack is not None and rec.get("pack") != pack:
             continue
         target = rec.get("target") or {}
         if want is not None and name_key(target.get("place")) != want:
+            continue
+        if not open_to_everyone(rec):
             continue
         out.append({"receipt_id": ident, "question": rec.get("question"), "pack": rec.get("pack"),
                     "target": target, "passed": rec.get("passed"),

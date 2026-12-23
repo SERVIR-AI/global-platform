@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from ..feeds import feeds
-from ..mcp import loop
+from ..mcp import budget, loop
 from .. import store
 from ..ui import ui
 
@@ -152,6 +152,7 @@ def insight(receipt: dict) -> dict | None:
     return publish._insight(receipt["pack_id"], report.get("draft") or "")
 
 
+@budget.snapshot()                              # one look: the receipt, its pack and its report
 def section(receipt_id: str, name: str) -> dict:
     """One section of a receipt, whole — what a shaped reply points at: a stored key, a part
     of the published insight, or a replay-view key (computed last: it re-measures layers).
@@ -366,6 +367,7 @@ def _access_decisions(pack: dict) -> dict:
         return {"access_decisions": [{"error": f"the authorization store did not answer: {exc}"}]}
 
 
+@budget.snapshot()                              # one look: the receipt, its pack and its report
 def record(pack_id: str | None = None, report_id: str | None = None,
            receipt_id: str | None = None, question: str | None = None,
            with_insight: bool = False) -> dict:

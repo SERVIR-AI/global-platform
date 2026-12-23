@@ -94,7 +94,7 @@ _STARTED = time.perf_counter()
 # Text served to every caller is built as nobody in particular, in a context of its own: it
 # names only what anyone may see (a hub's restricted layers stay out of shared descriptions),
 # and a store outage met while building stays out of the request contexts that follow.
-NOBODY = identity.Caller(identity.ANONYMOUS, identity.ANONYMOUS, False, "anonymous")
+NOBODY = identity.NOBODY
 
 
 def _as_nobody(fn):

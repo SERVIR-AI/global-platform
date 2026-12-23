@@ -64,20 +64,42 @@ class Caller:
             return True
         return str(contribution_id) in _visible_for(self)
 
+    def can_view(self, contribution_id: str) -> bool:
+        """`may_view` for ONE contribution, asked of the authorization store as a single
+        check: the answer is exact however much this caller may view. Asked once per
+        contribution inside a request's budget snapshot; an unreachable store means no."""
+        from .. import authz
+        if not authz.enabled():
+            return True
+        cid = str(contribution_id)
+        return bool(_memo(("view", self.id, self.source, cid),
+                          lambda: authz.can(self, "can_view", cid)))
+
+
+# Nobody in particular: a web request under OAuth, a caller of an open deployment.
+NOBODY = Caller(ANONYMOUS, ANONYMOUS, False, "anonymous")
+
+
+_DOWN = ("the authorization store did not answer",)     # its place in a snapshot's memo
+
 
 def _memo(key, compute):
-    """Inside a request's budget snapshot the store is asked once per caller; outside
-    one (a REST route, the CLI) every call asks afresh. A store that cannot answer
-    yields the empty answer: nothing is served on a guess."""
+    """Inside a request's budget snapshot the store is asked each question once, and once it
+    has failed to answer it is not asked again; outside one (a REST route, the CLI) every
+    call asks afresh. A store that cannot answer yields the empty answer: nothing is served
+    on a guess."""
     from .. import authz
     from ..mcp import budget
     memo = budget._MEMO.get()
     if memo is not None and key in memo:
         return memo[key]
-    try:
-        out = compute()
-    except authz.AuthzUnavailable:
-        out = set() if key[0] == "visible" else []
+    out = set() if key[0] == "visible" else []
+    if memo is None or not memo.get(_DOWN):
+        try:
+            out = compute()
+        except authz.AuthzUnavailable:
+            if memo is not None:
+                memo[_DOWN] = True      # every later question would wait out the same timeout
     if memo is not None:
         memo[key] = out
     return out

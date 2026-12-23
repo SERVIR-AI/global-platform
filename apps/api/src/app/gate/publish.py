@@ -20,7 +20,7 @@ from __future__ import annotations
 import time
 from datetime import datetime, timezone
 
-from ..mcp import loop
+from ..mcp import budget, loop
 from .. import store
 from . import record, verify
 
@@ -398,6 +398,7 @@ def _loop_trace(pack: dict, publish_started: datetime,
                      "draft step is the consumer's and is declared, not measured")}
 
 
+@budget.snapshot()                              # one look at the pack, from the gate to the receipt
 def answer(pack_id: str, draft: str, question: str | None = None) -> dict:
     """Gate then receipt. A blocked draft returns its failures and NO receipt —
     the caller must fix and call again, which is the gate doing its job."""

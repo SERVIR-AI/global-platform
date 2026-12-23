@@ -1,27 +1,61 @@
-"""An answer whose pack holds a contribution awaiting review is a preview. These tests are
-about what such a pack names: every contribution it was waiting for when it was built.
+"""An answer whose pack holds a contribution awaiting review is a preview: its pack, report and
+receipt open for its asker and reviewers only. These tests follow such an answer after the
+review: what its citations name, who may read it then, and what it says about itself.
 
-The contributions are submitted through the gate in each test.
+Every read that decides something is made as nobody with OAuth on, the way a browser reaches a
+deployed platform, or as a caller bound the way a signed-in MCP call resolves. With OAuth off
+(the suite's default) a web request is the box's own operator, who reviews everything: the
+links would open before any approval and a test would prove nothing.
+
+The contributions are submitted through the gate in each test, and the packs, the resolver's
+links and the sharing levels are read from the running registries.
 """
 import json
+import shutil
 
 import numpy as np
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from shapely.geometry import box, mapping
 
-from app import store
+from app import authz, store
+from app.api.routes import receipts as receipt_routes
+from app.config import get_settings
 from app.contrib import fetch_policy, identity, staging
-from app.gate import record
+from app.gate import publish, record
 from app.geo import vectors as vector_registry
-from app.mcp import assemble, compose, methods_step, packs
+from app.mcp import assemble, compose, methods_step, packs, registry
+from app.packs.food_security import synthesis as food_security
 from app.packs.risk import synthesis as risk
+from app.rag.embed import ProviderEmbedder
 
+from test_authz import fga_server  # noqa: F401  (a local in-memory OpenFGA, one per module)
 from test_compose import _FakeClient, _FakeResp, _FakeToolCall, _wire
 from test_contrib_methods import BOX, UNITS_CSV, _threshold, env as methods_env  # noqa: F401
 from test_layer_values import POLY, _tif, world  # noqa: F401  (fixture reuse)
+from test_staging import HashEmbedder
+
+needs_openfga = pytest.mark.skipif(shutil.which("openfga") is None,
+                                   reason="the openfga binary is not installed (brew install openfga)")
 
 OWNER = identity.Caller("user_owner", "user_owner", False, "bound")        # contributes
 REVIEWER = identity.Caller("user_rev", "user_rev", True, "bound")          # asks, and decides
+HUBMATE = identity.Caller("user_a1", "user_a1", False, "bound")            # in the contributor's hub
+OUTSIDER = identity.Caller("user_a2", "user_a2", False, "bound")           # signed in, no role, another hub
+NOBODY = identity.Caller(identity.ANONYMOUS, identity.ANONYMOUS, False, "anonymous")
+READERS = {"nobody": NOBODY, "signed in": OUTSIDER, "hub": HUBMATE, "owner": OWNER}
+# Whom each sharing level admits to an approved contribution, beyond reviewers.
+ADMITS = {"public": {"nobody", "signed in", "hub", "owner"}, "platform": {"signed in", "hub", "owner"},
+          "hub": {"hub", "owner"}, "private": {"owner"}}
+
+# The resolver's by-id links, from its own router: {receipt, report, pack: path}.
+LINKS = {route.path.split("/")[2]: "/api" + route.path
+         for route in receipt_routes.router.routes if route.path.endswith("_id}")}
+HIDDEN, OPEN = dict.fromkeys(LINKS, 404), dict.fromkeys(LINKS, 200)
+# Every registered pack, and one that exists only as a registry row (an extension pack).
+EXTENSION = "toy"
+PACK_IDS = [*sorted(packs.PACKS), EXTENSION]
 ASK = {"country": "Kenya", "crop": "maize", "place": "Toyville", "hazard": "toyflood"}
 # Every registered pack that analyses an area: its target names a place.
 AREA_PACKS = sorted(pid for pid, row in packs.PACKS.items() if "place" in row["target_keys"])
@@ -110,10 +144,116 @@ class Hub:
             "columns": columns or {"month": "Month", "stage_m": "Stage_m"},
             "csv_text": csv or "Month,Stage_m\n2026-06,3.9\n2026-07,4.8\n", **sharing})
 
+    def document(self, key, **sharing):
+        """A bulletin about maize in Kenya for the food security library."""
+        text = (f"Bulletin {key}. The short rains season in Kenya started late in the maize zones. "
+                f"Planting was delayed and the outlook for the harvest is uncertain ({key}).")
+        return self._submit("document", {
+            "pack": "food-security", "url": f"https://example.org/{key}.txt", "source": "a hub",
+            "title": f"Bulletin {key}", "pub_date": "2026-09", "temporal": "forecast",
+            "validation": "single-agency", "countries": ["Kenya"], **sharing},
+            (text.encode(), f"{key}.txt"))
+
 
 @pytest.fixture
 def hub(tmp_path, monkeypatch):
     return Hub(tmp_path, monkeypatch)
+
+
+@pytest.fixture
+def platform(world, monkeypatch):
+    """The toy risk world of test_layer_values and what the other packs need to answer offline:
+    a hash embedder for the document library, no built-in feed and food security's two live
+    readers switched off, so nothing reads the network; and one pack that is only a registry row."""
+    s = get_settings()
+    (world / "feeds").mkdir()
+    monkeypatch.setattr(s, "feeds_conf_dir", world / "feeds")
+    monkeypatch.setattr(s, "grp_fga_url", "")                      # the authorization store is off
+    monkeypatch.setattr(s, "rag_min_relevance", -1.0)              # a hash embedder gives no real scores
+    monkeypatch.setattr(ProviderEmbedder, "embed", lambda self, texts: HashEmbedder().embed(texts))
+    monkeypatch.setattr(registry, "FEEDS", {})
+    monkeypatch.setattr(food_security, "_conditions_citation", lambda crop, country, trace: (None, "none"))
+    monkeypatch.setattr(food_security, "_driver_citations", lambda trace: ([], []))
+    monkeypatch.setitem(packs.PACKS, EXTENSION, {
+        "display_name": "Toy Pack", "version": "v0", "target_keys": ("place",),
+        "target_doc": {"place": "site name"}, "corpus": None,
+        "gather": lambda target, focus, trace, extras: (
+            [{"n": 1, "kind": "measurement", "retrieval": "computed-at-pack-time",
+              "source": "toy sensor", "title": "site reading", "text": "A reading at the site."}],
+            [], {"queries": None}),
+        "sections": lambda: ["## Reading", "## Caveats"],
+        "default_focus": lambda target: target.get("place", "")})
+    assert s.grp_auto_approve is False                              # the suite reviews by hand
+    return world
+
+
+def _turn_the_store_on(fga_server, monkeypatch):
+    """A fresh authorization store with the reviewer's role and two hubs, as tests/test_authz.py
+    writes them."""
+    s = get_settings()
+    monkeypatch.setattr(s, "grp_fga_url", fga_server)
+    monkeypatch.setattr(s, "grp_fga_store_id", "")
+    monkeypatch.setattr(s, "grp_fga_model_id", "")
+    authz._CLIENT.clear()
+    authz.bootstrap()
+    authz.write([(f"user:{REVIEWER.id}", "reviewer", authz.PLATFORM),
+                 (f"user:{OWNER.id}", "member", "hub:mekong"),
+                 (f"user:{HUBMATE.id}", "member", "hub:mekong"),
+                 (f"user:{OUTSIDER.id}", "member", "hub:lower")])
+
+
+@pytest.fixture
+def store_on(platform, fga_server, monkeypatch):
+    """The same platform with the authorization store on."""
+    _turn_the_store_on(fga_server, monkeypatch)
+    yield platform
+    authz._CLIENT.clear()
+
+
+@pytest.fixture
+def switch_on(platform, fga_server, monkeypatch):
+    """For a test that starts with the authorization store off: turns it on when called."""
+    yield lambda: _turn_the_store_on(fga_server, monkeypatch)
+    authz._CLIENT.clear()
+
+
+class Web:
+    """A browser on a deployment under OAuth: no sign-in, so nobody in particular."""
+
+    def __init__(self, monkeypatch):
+        self.monkeypatch = monkeypatch
+        app = FastAPI()
+        app.include_router(receipt_routes.router, prefix="/api")
+        self.client = TestClient(app)
+
+    def get(self, path):
+        self.monkeypatch.setattr(get_settings(), "grp_oauth_enabled", True)
+        try:
+            return self.client.get(path)
+        finally:
+            self.monkeypatch.setattr(get_settings(), "grp_oauth_enabled", False)
+
+    def links(self, out):
+        """{receipt, report, pack: the response} for a published answer."""
+        return {kind: self.get(path.format(**{f"{kind}_id": out[f"{kind}_id"]}))
+                for kind, path in LINKS.items()}
+
+    def codes(self, out):
+        return {kind: r.status_code for kind, r in self.links(out).items()}
+
+    def hidden_as_unknown(self, out):
+        """Each link answers 404 in exactly the words it uses for an id the store never held."""
+        never = "0" * 16
+        for kind, path in LINKS.items():
+            got = self.get(path.format(**{f"{kind}_id": out[f"{kind}_id"]}))
+            unknown = self.get(path.format(**{f"{kind}_id": never}))
+            assert (got.status_code, got.text) == (404, unknown.text.replace(never, out[f"{kind}_id"]))
+        return True
+
+
+@pytest.fixture
+def web(monkeypatch):
+    return Web(monkeypatch)
 
 
 def _ask(pack_id="food-security", caller=REVIEWER, **more):
@@ -124,8 +264,103 @@ def _ask(pack_id="food-security", caller=REVIEWER, **more):
     return p
 
 
+def _publish(p, caller=REVIEWER, cite=None):
+    """Publish an answer written from pack `p`; it cites the first waiting source unless told."""
+    n = cite if cite is not None else next(c["n"] for c in p["citations"] if c.get("staged_by"))
+    draft = "\n\n".join(f"{section}\n\nEvidence for this section is cited here [{n}]."
+                        for section in p["required_sections"])
+    out = _as(caller, lambda: publish.answer(p["pack_id"], draft, question="What does the evidence say?"))
+    assert out["status"] == "ok" and out["passed"] is True, out.get("failures") or out
+    return out
+
+
 def _approve(cid):
     return _as(REVIEWER, lambda: staging.approve(cid, REVIEWER))["status"] == "approved"
+
+
+def _reject(cid):
+    return _as(REVIEWER, lambda: staging.reject(cid, "not for this platform", REVIEWER))["status"] == "rejected"
+
+
+def _withdraw(cid):
+    """Its contributor takes it back: before approval, or (a take-down) after it."""
+    return _as(OWNER, lambda: staging.withdraw(cid, OWNER))["status"] == "withdrawn"
+
+
+def _remove(cid):
+    """An operator at the server's command line takes down what was approved."""
+    operator = identity.cli_operator()
+    done = _as(operator, lambda: staging.reject(cid, "removed after approval", operator, take_down=True))
+    return done["status"] == "rejected"
+
+
+def _over_mcp(caller, tool=None, args=None, resource=None):
+    """A call of the MCP server's own tool, or a read of its resource, as `caller`."""
+    import asyncio
+
+    from fastmcp import Client
+
+    from app.mcp.server import mcp
+
+    async def go():
+        async with Client(mcp) as c:
+            if resource:
+                return json.loads((await c.read_resource(resource))[0].text)
+            return (await c.call_tool(tool, args or {})).structured_content
+    return _as(caller, lambda: asyncio.run(go()))
+
+
+def _opens(reader, out):
+    """Does the gate resolve this answer's receipt for `reader`, as record_receipt does?"""
+    return _as(reader, lambda: record.record(receipt_id=out["receipt_id"]))["status"] == "ok"
+
+
+def _who(out):
+    """The readers, of those who neither asked nor review, the receipt resolves for over MCP."""
+    return {name for name, reader in READERS.items() if _opens(reader, out)}
+
+
+def _listed(out):
+    """Do the two lists a page reads show the newest receipt of its pack? They give one answer
+    whoever asks: a preview is listed once it is open to everyone, also to those who can read it."""
+    seen = {shown for caller in (NOBODY, REVIEWER) for shown in (
+        out["receipt_id"] in [r["receipt_id"] for r in _as(caller, store.list_receipts)],
+        out["receipt_id"] == _as(caller, lambda: store.latest_receipt_id(out["pack"])))}
+    assert len(seen) == 1, "the two lists agree, for nobody and for a reviewer"
+    return seen.pop()
+
+
+class Case:
+    """One kind of answer on one kind of freshly contributed input."""
+
+    def __init__(self, what, hub):
+        self.what, self.hub, self.n = what, hub, 0
+
+    def contribute(self, **sharing):
+        """A new contribution through the gate, awaiting review; its id."""
+        self.n += 1
+        if self.what == "a document":
+            return self.hub.document(f"bulletin{self.n}", **sharing)
+        if self.what == "a table":
+            return self.hub.table(f"fresh_table_{self.n}", **sharing)
+        if self.what == "points the risk pack counts":
+            return self.hub.points(f"fresh_sites_{self.n}", **sharing)
+        return self.hub.layer(f"vulnerability_fresh_{self.n}", **sharing)
+
+    def ask(self):
+        """The pack a reviewer's question gets while that contribution waits."""
+        if self.what.startswith("a layer read by "):
+            return _ask(self.what.removeprefix("a layer read by "), geometry=POLY,
+                        layers=[f"vulnerability_fresh_{self.n}"])
+        if self.what == "points the risk pack counts":
+            return _ask("risk", geometry=POLY, layers=["vulnerability_toy"])
+        return _ask("food-security")
+
+
+@pytest.fixture(params=["a document", "a table", "points the risk pack counts",
+                        *(f"a layer read by {pid}" for pid in PACK_IDS)])
+def case(request, platform, hub):
+    return Case(request.param, hub)
 
 
 # --------------------------------------------------------------------------- what a pack names
@@ -256,3 +491,356 @@ def test_a_composed_answer_names_the_waiting_layer_its_area_was_cut_from(world, 
     assert pack["staged_by"] == REVIEWER.id
     assert [(c["layer"], c["contribution_id"]) for c in pack["citations"] if c.get("staged_by")] == [
         ("hub_zones", zones)]
+
+
+# --------------------------------------------------------------------------- who may read it
+
+def test_an_answer_follows_the_review_of_the_contribution_it_waited_for(case, web):
+    """Authorization store off. Rejected or withdrawn before approval, the answer never opens
+    and its asker still replays it; approved, it opens at all three links, in the lists and
+    over MCP; taken down after that, it stays open, because removal does not rewrite history."""
+    for end in (_reject, _withdraw):
+        cid = case.contribute()
+        out = _publish(case.ask())
+        assert web.codes(out) == HIDDEN and _who(out) == set() and not _listed(out)
+        assert end(cid)
+        assert web.hidden_as_unknown(out) and _who(out) == set() and not _listed(out)
+        assert _opens(REVIEWER, out)                              # replayable for its asker
+
+    for take_down in (_withdraw, _remove):                        # by its contributor, by an operator
+        cid = case.contribute()
+        out = _publish(case.ask())
+        assert out["staged_by"] == REVIEWER.id                    # the mark is the asker
+        assert web.hidden_as_unknown(out) and _who(out) == set() and not _listed(out)
+        assert _approve(cid)
+        assert web.codes(out) == OPEN and _who(out) == set(READERS) and _listed(out)
+        assert take_down(cid)                                     # after approval
+        assert web.codes(out) == OPEN and _who(out) == set(READERS) and _listed(out)
+
+
+@needs_openfga
+def test_approved_at_a_level_an_answer_opens_for_the_readers_that_level_admits(store_on, case, web):
+    """Authorization store on. Approval alone is not enough: each reader must be admitted to
+    the contribution, so only a public one opens the links. Taken down after approval, a public
+    one stays open; one below public returns to the answer's asker and reviewers."""
+    assert set(ADMITS) == set(authz.VISIBILITIES)                 # a new level says whom it admits
+    for end in (_reject, _withdraw):
+        cid = case.contribute(visibility="public")
+        out = _publish(case.ask())
+        assert end(cid)
+        assert web.codes(out) == HIDDEN and _who(out) == set() and _opens(REVIEWER, out)
+    for level in authz.VISIBILITIES:
+        cid = case.contribute(visibility=level)
+        out = _publish(case.ask())
+        assert web.codes(out) == HIDDEN and _who(out) == set(), level
+        assert _approve(cid)
+        assert _who(out) == ADMITS[level], level
+        assert web.codes(out) == (OPEN if level == "public" else HIDDEN), level
+        assert _listed(out) is (level == "public"), level
+        assert _withdraw(cid)                                     # the authorization store forgets it
+        assert _who(out) == (ADMITS[level] if level == "public" else set()), level
+        assert web.codes(out) == (OPEN if level == "public" else HIDDEN), level
+        assert _opens(REVIEWER, out)
+
+
+def test_the_mcp_tool_and_its_resources_follow_the_same_rule(platform, hub):
+    """Through the MCP server itself, for a signed-in person with no role: record_receipt, and
+    the receipt and pack resources a shaped reply points at. Hidden, each answers as it does
+    for an id the store never held."""
+    cid = hub.document("overmcp")
+    out = _publish(_ask())
+    rid, never = out["receipt_id"], "0" * 16
+    sections = {f"servirplatform://receipt/{rid}/sources": "sources",
+                f"servirplatform://pack/{out['pack_id']}/citations": "citations"}
+
+    def unknown(reply, ident):
+        return json.dumps(reply).replace(never, ident)
+    hidden = _over_mcp(OUTSIDER, "record_receipt", {"receipt_id": rid})
+    assert hidden["status"] == "declined"
+    assert json.dumps(hidden) == unknown(_over_mcp(OUTSIDER, "record_receipt", {"receipt_id": never}), rid)
+    for uri in sections:
+        ident = uri.split("/")[3]
+        assert json.dumps(_over_mcp(OUTSIDER, resource=uri)) == unknown(
+            _over_mcp(OUTSIDER, resource=uri.replace(ident, never)), ident)
+    assert _over_mcp(REVIEWER, "record_receipt", {"receipt_id": rid})["status"] == "ok"    # its asker
+    assert _approve(cid)
+    opened = _over_mcp(OUTSIDER, "record_receipt", {"receipt_id": rid})
+    assert opened["status"] == "ok" and opened["receipt_id"] == rid
+    for uri, section in sections.items():
+        assert section in _over_mcp(OUTSIDER, resource=uri)
+
+
+def test_an_answer_that_cites_none_of_the_waiting_sources_opens_once_they_are_approved(platform, hub, web):
+    """The pack is the unit: it lists the waiting source whether or not the answer cites it."""
+    cid = hub.document("uncited")
+    p = _ask()
+    waiting = [c["n"] for c in p["citations"] if c.get("staged_by")]
+    out = _publish(p, cite=next(c["n"] for c in p["citations"] if not c.get("staged_by")))
+    cited = _as(REVIEWER, lambda: store.load_report(out["report_id"]))["checks"]["cited"]
+    assert waiting and not set(cited) & set(waiting)
+    assert web.codes(out) == HIDDEN
+    assert _approve(cid)
+    assert web.codes(out) == OPEN
+
+
+def test_with_two_waiting_contributions_an_answer_opens_only_when_both_are_approved(platform, hub, web):
+    """Each contribution the pack waited for counts: one approval of two changes nothing."""
+    first, second = hub.document("first"), hub.document("second")
+    out = _publish(_ask())
+    assert _approve(first)
+    assert web.hidden_as_unknown(out) and _who(out) == set() and not _listed(out)
+    assert _approve(second)
+    assert web.codes(out) == OPEN and _who(out) == set(READERS) and _listed(out)
+    assert {row["contribution_id"]: row["state"] for row in store.waited_for(out)} == {
+        first: "approved", second: "approved"}
+
+
+@pytest.mark.parametrize("stored", ["now", "before the citation named each layer"])
+def test_the_risk_packs_two_waiting_layers_keep_it_hidden_until_both_are_approved(platform, hub, web, stored):
+    """A recipe over two waiting layers, asked with another layer named: the second layer is
+    in one citation only. Approving the recipe and the first layer must not open the answer."""
+    alpha, beta = hub.layer("vulnerability_alpha", 2), hub.layer("vulnerability_beta", 4)
+    weights = hub.weights(["vulnerability_alpha", "vulnerability_beta"])
+    p = _ask("risk", geometry=POLY, layers=["vulnerability_toy"])
+    if stored != "now":                            # as packs were stored: the first layer's id only
+        old = _as(REVIEWER, lambda: store.load_pack(p["pack_id"]))
+        old["citations"] = [{k: v for k, v in c.items() if k != "contribution_ids"} for c in old["citations"]]
+        p = {**p, "pack_id": _as(REVIEWER, lambda: store.save_pack(old))}
+    out = _publish(p, cite=p["layers"]["vulnerability_toy"]["n"])
+    assert _approve(alpha) and _approve(weights)
+    assert web.hidden_as_unknown(out) and _who(out) == set()      # the second layer still waits
+    assert _approve(beta)
+    assert web.codes(out) == OPEN and _who(out) == set(READERS)
+    assert {row["contribution_id"] for row in store.waited_for(out)} == {alpha, beta, weights}
+
+
+def test_a_land_cover_series_keeps_its_answer_hidden_until_every_year_it_read_is_approved(platform, hub, web):
+    """A stack contributed year by year: the two years asked have citations of their own, the
+    year between them is read for the series only. Approving the two must not open the answer."""
+    first, middle, last = (hub.map_year(year, value) for year, value in ((2020, 2), (2021, 3), (2022, 2)))
+    out = _publish(_ask("land-cover", geometry=POLY, year=2020, year_to=2022, classes=["Trees"]))
+    assert _approve(first) and _approve(last)
+    assert web.hidden_as_unknown(out) and _who(out) == set() and not _listed(out)   # the middle year waits
+    assert _approve(middle)
+    assert web.codes(out) == OPEN and _who(out) == set(READERS) and _listed(out)
+
+
+@pytest.mark.parametrize("pack_id,cut", [*((pid, "within the layer") for pid in (*AREA_PACKS, EXTENSION)),
+                                         *((pid, "a place the layer names") for pid in AREA_PACKS)])
+def test_an_answer_stays_hidden_while_the_layer_its_area_was_cut_from_waits(platform, hub, web, pack_id, cut):
+    """The area of the answer is the inside of a polygon layer that awaits review, or one of
+    its named areas, and a second contribution waits too. Approving that one must not open the
+    answer: rejected, the layer keeps it closed for good; approved, it opens."""
+    for i, end in enumerate((_reject, _approve)):
+        zones, grid = hub.zones(f"hub_zones_{i}", area=f"Zone {i}"), hub.layer(f"vulnerability_fresh_{i}", 3)
+        area = ({"geometry": POLY, "within": f"hub_zones_{i}"} if cut == "within the layer"
+                else {"place": f"Zone {i}"})
+        out = _publish(_ask(pack_id, layers=[f"vulnerability_fresh_{i}"], **area))
+        assert {row["contribution_id"] for row in store.waited_for(out)} == {zones, grid}
+        assert _approve(grid)
+        assert web.hidden_as_unknown(out) and _who(out) == set() and not _listed(out)   # the layer waits
+        assert end(zones)
+        opened = end is _approve
+        assert web.codes(out) == (OPEN if opened else HIDDEN) and _listed(out) is opened
+        assert _who(out) == (set(READERS) if opened else set()) and _opens(REVIEWER, out)
+
+
+def test_records_stored_before_the_change_follow_the_rule_from_their_packs_citations(platform, hub, web):
+    """A pack, report and receipt as they were stored: a mark, and on the waiting citation the
+    contributor's id and the contribution's. No migration: the rule reads what they hold."""
+    cid = hub.document("stored")
+    mark = {"staged_by": REVIEWER.id,
+            "staged_note": "PREVIEW — this pack cites a staged contribution awaiting review"}
+    pack_id = store._save("packs", {
+        "pack": "food-security", "citations": [
+            {"n": 1, "kind": "document", "text": "a bulletin", "staged_by": OWNER.id, "contribution_id": cid},
+            {"n": 2, "kind": "gaps", "text": "none"}], **mark}, "pack_id")
+    report_id = store._save("reports", {"pack_id": pack_id, "passed": True, "draft": "d", **mark}, "report_id")
+    receipt_id = store._save("receipts", {"pack": "food-security", "pack_id": pack_id,
+                                          "report_id": report_id, "passed": True, **mark}, "receipt_id")
+    out = {"pack": "food-security", "pack_id": pack_id, "report_id": report_id, "receipt_id": receipt_id}
+    # a mark whose waiting citation left no id, and one whose pack is not stored: nothing can
+    # be decided, so neither ever opens
+    nameless = store._save("packs", {"citations": [{"n": 1, "text": "x", "staged_by": OWNER.id}], **mark},
+                           "pack_id")
+    orphan = store._save("receipts", {"pack": "food-security", "pack_id": "f" * 16, **mark}, "receipt_id")
+    # a method's result as it was stored names the method alone: a table it read may have been
+    # waiting too and cannot be read back, so approving the method does not open it
+    result = store._save("packs", {"citations": [
+        {"n": 1, "kind": "method_result", "method": "share_above", "text": "a result",
+         "staged_by": OWNER.id, "contribution_id": cid}], **mark}, "pack_id")
+    # and a contribution whose staging failed was never reviewed at all
+    failed = hub.document("failed")
+    store.update_contribution(failed, {"status": "failed"})
+    unreviewed = store._save("packs", {"citations": [
+        {"n": 1, "kind": "document", "text": "x", "staged_by": OWNER.id, "contribution_id": failed}], **mark},
+        "pack_id")
+    assert web.codes(out) == HIDDEN and _who(out) == set() and not _listed(out)
+    assert _approve(cid)
+    assert web.codes(out) == OPEN and _who(out) == set(READERS) and _listed(out)
+    for ident in (nameless, result, unreviewed):
+        assert web.get(LINKS["pack"].format(pack_id=ident)).status_code == 404
+        assert _as(REVIEWER, lambda: store.load_pack(ident)) is not None
+        assert _as(OUTSIDER, lambda: store.load_pack(ident)) is None
+    assert web.get(LINKS["receipt"].format(receipt_id=orphan)).status_code == 404
+    assert _as(REVIEWER, lambda: store.load_receipt(orphan)) is not None
+    assert _as(OUTSIDER, lambda: store.load_receipt(orphan)) is None
+
+
+def _signed_in_store(monkeypatch, admits=lambda user, cid: True):
+    """An authorization layer that is on and answers every check from `admits`; returns the
+    checks it was asked, as (user, contribution id). No server: the rule's own questions."""
+    asked = []
+
+    def check(user, relation, obj):
+        asked.append((user, obj.split(":", 1)[1]))
+        return admits(*asked[-1])
+    monkeypatch.setattr(authz, "enabled", lambda: True)
+    monkeypatch.setattr(authz, "check", check)
+    monkeypatch.setattr(authz, "decisions", lambda caller, ids: [])      # what a mint records of the store
+    return asked
+
+
+def test_a_read_asks_once_about_each_contribution_and_an_unmarked_record_asks_nothing(platform, hub, web,
+                                                                                    monkeypatch):
+    """The cost. A stored pack never changes, so which contributions it names is read once,
+    when one of its records is first decided. After that a receipt, its pack and its report,
+    three loads of one request, read each contribution's record once and ask the authorization
+    layer one check per contribution, as nobody; so does a list, however many of its previews
+    name the same contributions. Only when nobody is refused is a signed-in reader asked about
+    by name. A record that was never a preview pays nothing."""
+    cids = [hub.document(f"cost{i}") for i in range(3)]
+    marked, twin = _publish(_ask()), _publish(_ask())             # two packs that waited for the same three
+    assert all(_approve(cid) for cid in cids)
+    assert web.codes(marked) == OPEN and web.codes(twin) == OPEN
+    plain = _publish(_ask(caller=OUTSIDER), caller=OUTSIDER, cite=1)   # asked after approval: never marked
+    assert "staged_by" not in plain
+
+    admitted = {"anon:guest", f"user:{OUTSIDER.id}"}
+    asked = _signed_in_store(monkeypatch, lambda user, _cid: user in admitted)
+    reads = []
+    real_stored, real_contribution = store._stored, store.load_contribution
+    monkeypatch.setattr(store, "_stored", lambda table, ident: reads.append(table) or real_stored(table, ident))
+    monkeypatch.setattr(store, "load_contribution",
+                        lambda ident: reads.append("contributions") or real_contribution(ident))
+    link = LINKS["receipt"]
+
+    assert web.get(link.format(receipt_id=plain["receipt_id"])).status_code == 200
+    assert asked == [] and sorted(reads) == ["packs", "receipts", "reports"]
+    reads.clear()
+    assert web.get(link.format(receipt_id=marked["receipt_id"])).status_code == 200
+    assert sorted(asked) == sorted(("anon:guest", cid) for cid in cids)
+    assert sorted(reads) == ["contributions"] * 3 + ["packs", "receipts", "reports"]
+    reads.clear(), asked.clear()
+    listed = [r["receipt_id"] for r in _as(NOBODY, store.list_receipts)]     # two previews among three
+    assert {marked["receipt_id"], twin["receipt_id"], plain["receipt_id"]} == set(listed)
+    assert sorted(reads) == ["contributions"] * 3            # no pack is read again for a list
+    assert sorted(asked) == sorted(("anon:guest", cid) for cid in cids)
+    asked.clear()
+    assert _opens(OUTSIDER, marked)                 # over MCP, signed in: open to everyone is enough
+    assert sorted(asked) == sorted(("anon:guest", cid) for cid in cids)
+
+    admitted.discard("anon:guest")                  # below public: the first refusal settles nobody
+    asked.clear()
+    assert web.get(link.format(receipt_id=marked["receipt_id"])).status_code == 404
+    assert asked == [("anon:guest", store.waited_for(marked)[0]["contribution_id"])]
+    asked.clear()
+    assert _opens(OUTSIDER, marked)                 # then the reader, one check per contribution
+    assert sorted(asked) == sorted([("anon:guest", store.waited_for(marked)[0]["contribution_id"]),
+                                    *((f"user:{OUTSIDER.id}", cid) for cid in cids)])
+
+    # Each of these is one request too, however many records it loads: no question twice.
+    draft = _as(OUTSIDER, lambda: record.record(receipt_id=marked["receipt_id"], with_insight=True))["insight"]["brief"]
+
+    def mint():                                     # the newest receipts are then previews too
+        return publish.answer(marked["pack_id"], draft, "Again?")
+    for one_request in (mint, mint, lambda: record.section(marked["receipt_id"], "render_with"),
+                        lambda: store.latest_receipt_id(marked["pack"]), store.list_receipts):
+        asked.clear()
+        assert _as(OUTSIDER, one_request)
+        assert asked and len(asked) == len(set(asked))
+
+
+def test_an_opened_answer_closes_again_for_a_reader_the_authorization_layer_no_longer_admits(
+        platform, hub, web, monkeypatch):
+    """The rule is asked at every read: a reader who loses the right to one contribution loses
+    the answer, and while the authorization store does not answer the answer is hidden. A store
+    that did not answer is not asked again in the same request, so a list of previews waits
+    for it once; and a list for one pack asks nothing about the previews of another."""
+    cid = hub.document("narrowed")
+    out = _publish(_ask())
+    layer = hub.layer("vulnerability_fresh", 3)                   # a second preview, on another contribution
+    other = _publish(_ask("risk", geometry=POLY, layers=["vulnerability_fresh"]))
+    assert _approve(cid) and _approve(layer)
+    admitted = {"anon:guest", f"user:{OUTSIDER.id}"}
+    _signed_in_store(monkeypatch, lambda user, _cid: user in admitted)
+    assert web.codes(out) == OPEN and _opens(OUTSIDER, out)
+    admitted.discard("anon:guest")                                # narrowed below public
+    assert web.hidden_as_unknown(out) and _opens(OUTSIDER, out) and not _listed(out)
+
+    waits = []
+
+    def down(user, relation, obj):
+        waits.append(obj)
+        raise authz._unavailable("the store does not answer")     # as the client reports an outage
+    monkeypatch.setattr(authz, "check", down)
+    assert web.hidden_as_unknown(out) and not _opens(OUTSIDER, out) and not _listed(out)
+    assert web.hidden_as_unknown(other)
+    waits.clear()
+    assert _as(NOBODY, store.list_receipts) == [] and len(waits) == 1     # two previews, one wait
+    waits.clear()
+    assert _as(NOBODY, lambda: store.latest_receipt_id(EXTENSION)) is None and waits == []
+
+
+@needs_openfga
+def test_taken_down_a_contribution_older_than_the_authorization_store_keeps_its_answer_open(
+        platform, switch_on, hub, web):
+    """A contribution submitted while the authorization store was off holds no sharing level
+    on its record, also after `migrate` has made it public in the store. When it is taken
+    down, the level the store held goes onto its record before the store forgets it, so an
+    answer it had opened to everyone stays open."""
+    cid = hub.document("older")
+    out = _publish(_ask())
+    assert _approve(cid) and web.codes(out) == OPEN
+    assert "sharing" not in store.load_contribution(cid)
+    switch_on()
+    assert web.codes(out) == HIDDEN                               # the store holds nothing for it yet
+    assert authz.main(["migrate", "--visibility", "public"]) == 0    # what an operator runs at the switch
+    assert web.codes(out) == OPEN and _who(out) == ADMITS["public"]
+    assert "sharing" not in store.load_contribution(cid)
+    assert _withdraw(cid)                                         # the store forgets it
+    assert store.load_contribution(cid)["sharing"]["visibility"] == "public"
+    assert web.codes(out) == OPEN and _who(out) == ADMITS["public"] and _listed(out)
+
+
+@needs_openfga
+def test_a_level_narrowed_after_the_answer_opened_closes_it_again(store_on, hub, web):
+    """With the real store: its contributor narrows the level, then widens it again."""
+    cid = hub.document("level", visibility="public")
+    out = _publish(_ask())
+    assert _approve(cid)
+    assert web.codes(out) == OPEN and _who(out) == ADMITS["public"]
+    for level in ("hub", "public"):
+        done = _as(OWNER, lambda: staging.share(cid, action="visibility", visibility=level, caller=OWNER))
+        assert done["status"] == "ok", done
+        assert _who(out) == ADMITS[level]
+        assert web.codes(out) == (OPEN if level == "public" else HIDDEN)
+
+
+@needs_openfga
+def test_what_a_reader_mints_from_an_opened_pack_stays_a_preview(store_on, hub, web):
+    """An opened pack comes back as it is stored, mark included. A report and a receipt minted
+    from it by a reader its level admits therefore inherit the mark and follow the same rule:
+    without it they would be stored as an ordinary answer, open to everyone for good."""
+    cid = hub.document("minted", visibility="platform")
+    p = _ask()
+    first = _publish(p)
+    assert _approve(cid)
+    opened = _as(OUTSIDER, lambda: store.load_pack(p["pack_id"]))
+    assert opened is not None and opened["staged_by"] == REVIEWER.id
+    assert opened == store._stored("packs", p["pack_id"])
+    second = _publish(p, caller=OUTSIDER)                         # a signed-in reader the level admits
+    for table, ident in (("reports", second["report_id"]), ("receipts", second["receipt_id"])):
+        assert store._stored(table, ident)["staged_by"] == REVIEWER.id
+    assert second["receipt_id"] != first["receipt_id"]
+    assert web.codes(second) == HIDDEN and _who(second) == ADMITS["platform"]

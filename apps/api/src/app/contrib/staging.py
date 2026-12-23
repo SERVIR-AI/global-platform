@@ -3770,6 +3770,12 @@ def _authz_lifecycle(event: str, contribution_id: str) -> None:
         if event == "approve":
             authz.on_approve(contribution_id)
         elif event == "forget":
+            # What the store held for an approved contribution goes onto its record before the
+            # store forgets it: an answer that waited for it reads its level from there
+            # (app/store), whatever the record held when it was submitted.
+            held = authz.sharing(contribution_id)
+            if held["approved"]:
+                store.update_contribution(contribution_id, {"sharing": held})
             authz.on_forget(contribution_id)
         elif event == "revoke":
             authz.on_revoke(contribution_id)
