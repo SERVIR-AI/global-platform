@@ -7,19 +7,24 @@ import json
 
 import numpy as np
 import pytest
+from shapely.geometry import box, mapping
 
 from app import store
 from app.contrib import fetch_policy, identity, staging
 from app.gate import record
 from app.geo import vectors as vector_registry
-from app.mcp import assemble, methods_step, packs
+from app.mcp import assemble, compose, methods_step, packs
+from app.packs.risk import synthesis as risk
 
+from test_compose import _FakeClient, _FakeResp, _FakeToolCall, _wire
 from test_contrib_methods import BOX, UNITS_CSV, _threshold, env as methods_env  # noqa: F401
 from test_layer_values import POLY, _tif, world  # noqa: F401  (fixture reuse)
 
 OWNER = identity.Caller("user_owner", "user_owner", False, "bound")        # contributes
 REVIEWER = identity.Caller("user_rev", "user_rev", True, "bound")          # asks, and decides
 ASK = {"country": "Kenya", "crop": "maize", "place": "Toyville", "hazard": "toyflood"}
+# Every registered pack that analyses an area: its target names a place.
+AREA_PACKS = sorted(pid for pid, row in packs.PACKS.items() if "place" in row["target_keys"])
 VISIBLE_VECTORS = vector_registry.visible          # the toy world empties the vector registry
 
 
@@ -85,6 +90,11 @@ class Hub:
              "geometry": {"type": "Point", "coordinates": [103.006 + i * 0.002, 13.010]}} for i in range(4)],
             **sharing)
 
+    def zones(self, name, area="Zone West"):
+        """A polygon layer with one named area: the west half of the toy polygon."""
+        return self._vector(name, [{"type": "Feature", "properties": {"NAME": area},
+                                    "geometry": mapping(box(103.004, 13.004, 103.010, 13.016))}])
+
     def weights(self, layers):
         """A recipe for the toy hazard over `layers`."""
         return self._submit("weights", {
@@ -109,7 +119,7 @@ def hub(tmp_path, monkeypatch):
 def _ask(pack_id="food-security", caller=REVIEWER, **more):
     """Assemble a pack of `pack_id` as `caller`, with the target its registry row asks for."""
     args = {k: ASK[k] for k in packs.PACKS[pack_id]["target_keys"] if k in ASK}
-    p = _as(caller, lambda: assemble.assemble(pack=pack_id, **args, **more))
+    p = _as(caller, lambda: assemble.assemble(pack=pack_id, **{**args, **more}))
     assert p["status"] == "ok", p.get("note")
     return p
 
@@ -206,3 +216,43 @@ def test_a_count_of_a_waiting_point_layer_names_that_layer_and_nothing_it_cannot
     counted = [c for c in p["citations"] if c.get("staged_by")]
     assert counted and all(c.get("method") for c in counted)
     assert [staging.waited_for(c) for c in counted] == [[points]] * len(counted)
+
+
+@pytest.mark.parametrize("pack_id", AREA_PACKS)
+@pytest.mark.parametrize("cut", ["within the layer", "a place the layer names",
+                                 "within the layer, of a place another layer names"])
+def test_a_pack_names_the_waiting_layer_its_area_was_cut_from(world, hub, pack_id, cut):
+    """The area is evidence too. Whether it is the part of a polygon inside a layer that awaits
+    review or one of that layer's named areas, the pack rests on the layer though nothing of
+    it is measured: one citation names it, and the pack is a preview."""
+    waiting = {"hub_zones": hub.zones("hub_zones")}
+    area = {"geometry": POLY, "within": "hub_zones"} if cut == "within the layer" else {"place": "Zone West"}
+    if cut.endswith("another layer names"):
+        waiting["hub_parks"] = hub.zones("hub_parks", area="Park West")
+        area["within"] = "hub_parks"
+    p = _ask(pack_id, layers=["vulnerability_toy"], **area)
+    named = {c["layer"]: c for c in p["citations"] if c.get("staged_by")}
+    assert {layer: c["contribution_id"] for layer, c in named.items()} == waiting
+    for layer, c in named.items():
+        assert staging.waited_for(c) == [waiting[layer]] and c["staged_by"] == OWNER.id
+        assert layer in c["text"] and c["review_status"].startswith(staging.PREVIEW)
+    assert p["staged_by"] == REVIEWER.id and "vectors" not in p      # a preview; nothing was measured
+    assert all(_approve(cid) for cid in waiting.values())
+    again = _ask(pack_id, layers=["vulnerability_toy"], **area)       # approved: nothing to name
+    assert "staged_by" not in again
+    assert not {c["kind"] for c in named.values()} & {c["kind"] for c in again["citations"]}
+
+
+def test_a_composed_answer_names_the_waiting_layer_its_area_was_cut_from(world, hub, monkeypatch):
+    """The accompanied path stores its pack without assemble's steps. Its place is found in a
+    layer that awaits review, so its pack names that layer the same way."""
+    zones = hub.zones("hub_zones")
+    draft = "\n\n".join(f"{section}\n\nWhat the evidence shows is cited here [1]." for section in risk.SECTIONS)
+    asked = _FakeToolCall(json.dumps({"place": "Zone West", "hazard": ASK["hazard"]}))
+    _wire(monkeypatch, _FakeClient(_FakeResp(tool_calls=[asked]), _FakeResp(content=draft)))
+    out = _as(REVIEWER, lambda: compose.run(composition="risk.brief", question="How exposed is Zone West?"))
+    assert out["status"] == "ok", out.get("note")
+    pack = _as(REVIEWER, lambda: store.load_pack(out["pack_id"]))
+    assert pack["staged_by"] == REVIEWER.id
+    assert [(c["layer"], c["contribution_id"]) for c in pack["citations"] if c.get("staged_by")] == [
+        ("hub_zones", zones)]
