@@ -752,6 +752,7 @@ def _area_only(aoi, boundary, how, name, place, why, trace):
 def gather_land_cover_evidence(target: dict, focus: str, trace: list,
                                extras: dict) -> tuple[list, list, dict]:
     from ...config import get_settings
+    from ...contrib import staging
     place = str(target.get("place") or "").strip()
     measures = _measures_asked(extras)
     year = _year(target.get("year")) if target.get("year") not in (None, "") else None
@@ -916,11 +917,16 @@ def gather_land_cover_evidence(target: dict, focus: str, trace: list,
             missing = sorted(int(y) for y in (row.get("missing_years") or {}))
             series_src = _sources(sid, *(_year_row(row, stacks.layer_for(sid, y))
                                          for y in years_in))
+            # Each year's figure is read from that year's own map, and only the two end years
+            # have a citation of their own: a year still awaiting review makes the pack a
+            # preview, and the series names every one of them.
+            waiting = staging.waiting_marks(tiffs.entry(stacks.layer_for(sid, y)) for y in years_in)
             for cls in series_cls:
                 pts = [(y, per_year[y]["by_class"][cls]["km2"]) for y in years_in]
                 n += 1
-                citations.append(_series_citation(n, name, cls, legend[cls], pts, missing,
-                                                  level, st["pixel_size_deg"], series_src))
+                citations.append({**_series_citation(n, name, cls, legend[cls], pts, missing,
+                                                     level, st["pixel_size_deg"], series_src),
+                                  **waiting})
             trace.append(f"series[{','.join(legend[c] for c in series_cls)}] {len(years_in)} years")
 
     # Fire detections registered on this stack, when the derived file has been built.

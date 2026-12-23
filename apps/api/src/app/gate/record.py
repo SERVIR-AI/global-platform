@@ -220,11 +220,12 @@ def _is_pulled(c: dict) -> bool:
 
 def _staged_review(c: dict) -> str:
     """A staged source's review in the gate's own words (UNREVIEWED PREVIEW — …): the
-    citation's, else the marker rebuilt from its contribution id."""
+    citation's, else the marker rebuilt for each contribution it was waiting for."""
     from ..contrib import staging
     said = str(c.get("review_status") or "")
-    return said if said.startswith(staging.PREVIEW) else staging.cited_review(
-        {"staged_by": c["staged_by"], "contribution_id": c.get("contribution_id")})
+    return said if said.startswith(staging.PREVIEW) else "; ".join(
+        staging.cited_review({"staged_by": c["staged_by"], "contribution_id": cid})
+        for cid in staging.waited_for(c))
 
 
 def _sources(pack: dict) -> list[dict]:
@@ -266,6 +267,8 @@ def _sources(pack: dict) -> list[dict]:
                  # which thing. That is the question a reviewer actually asks.
                  **({"staged_by": c["staged_by"],
                      "contribution_id": c.get("contribution_id"),
+                     **({"contribution_ids": c["contribution_ids"]}
+                        if c.get("contribution_ids") else {}),
                      "review_status": _staged_review(c)}
                     if c.get("staged_by") else {})}
         stale = c.get("stale_data")

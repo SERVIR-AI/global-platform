@@ -88,6 +88,38 @@ def cited_review(meta: dict) -> str | None:
     return meta.get("review") or None
 
 
+def waiting_marks(rows) -> dict:
+    """The marks of a citation that rests on several rows (catalog entries, a method and its
+    inputs): for the ones still awaiting review, `staged_by` and `contribution_id` of the first,
+    as a citation of one row carries them, and `contribution_ids` naming each, so a later reader
+    of the pack knows every contribution it waited for. {} when none waits."""
+    staged = [r for r in rows if (r or {}).get("staged_by")]
+    if not staged:
+        return {}
+    return {"staged_by": staged[0]["staged_by"], "contribution_id": staged[0].get("contribution_id"),
+            "contribution_ids": list(dict.fromkeys(r.get("contribution_id") for r in staged))}
+
+
+_WAITED = re.compile(re.escape(PREVIEW) + r"[^.;]*?\b([0-9a-f]{16})\b")
+
+
+def waited_for(citation: dict) -> list:
+    """The contributions a stored citation was waiting for when its pack was built: the ones a
+    marked citation names (`contribution_ids`, else its one `contribution_id`) and any its review
+    words name (_preview_review, amended_row), which is all a pack stored before citations named
+    each one holds. None stands for a waiting row that left no id, and for the inputs of a
+    contributed method's result (mcp/methods_step.py) stored before it named them: its one id
+    is the method's own."""
+    ids = []
+    if citation.get("staged_by"):
+        ids += citation.get("contribution_ids") or [citation.get("contribution_id")]
+        if citation.get("kind") == "method_result" and "contribution_ids" not in citation:
+            ids.append(None)
+    ids += [i for words in (citation.get("review_status"), citation.get("text"))
+            for i in _WAITED.findall(str(words or ""))]
+    return list(dict.fromkeys(i or None for i in ids))
+
+
 def _landed_preview(preview: dict | None) -> dict:
     """The record's preview once it has landed: the staged row it shows no longer
     says "not yet approved" beside status approved."""
