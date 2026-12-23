@@ -1103,7 +1103,9 @@ def area_of(aoi) -> dict | None:
     return {"name": aoi.get("name"), "how": aoi.get("how"),
             "area_km2": aoi.get("area_km2"), "geometry": geom,
             # the country its boundary resolved to, for steps that place rows by country
-            "countries": [str(aoi["country"])] if aoi.get("country") else []}
+            "countries": [str(aoi["country"])] if aoi.get("country") else [],
+            # the contributed layers its boundary was cut from, for the seam that cites them
+            **({"cut_from": list(aoi["cut_from"])} if aoi.get("cut_from") else {})}
 
 
 def resolve_place(place):
@@ -1187,6 +1189,7 @@ def ensure_aoi(place=None, geometry=None, layers=None, name=None, area_cap_km2=N
     cache = str(get_settings().cache_dir)
     contributed_how = how if (geometry is not None and how) else None
     contributed = None
+    cut_from = []
     if geometry is None and place:
         contributed = _contributed(place)        # raises when several areas share the name
         named = contributed["area"]
@@ -1197,6 +1200,7 @@ def ensure_aoi(place=None, geometry=None, layers=None, name=None, area_cap_km2=N
             geometry = mapping(named["geometry"])
             name = named["label"]
             contributed_how = named["how"]
+            cut_from = [named["layer"]]
     if geometry is not None:
         boundary = _to_polygon(geometry)
         slug = "draw-" + hashlib.sha1(boundary.wkt.encode()).hexdigest()[:12]
@@ -1379,6 +1383,8 @@ def ensure_aoi(place=None, geometry=None, layers=None, name=None, area_cap_km2=N
     bundle = _bundle(adir, info, skip=not_applicable)
     if not_applicable:
         bundle["vectors_not_applicable"] = not_applicable
+    if cut_from:
+        bundle["cut_from"] = cut_from       # this call's own, like the label: never in meta.json
     return bundle
 
 

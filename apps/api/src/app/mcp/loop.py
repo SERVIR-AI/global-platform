@@ -59,6 +59,14 @@ RECEIPT_NEEDS_SHOWING = (
     "not add a visual. NEVER paste iframe markup into a chat reply: chat hosts "
     "forbid external frames (CSP frame-src 'self'), so it renders as a blank box.")
 
+# A receipt whose pack held a contribution awaiting review, until it is open to everyone: what
+# it is, then the same words about showing it.
+PREVIEW_NEEDS_SAYING = (
+    "PREVIEW — gated and replayable, but not open to everyone: its evidence held a "
+    "contribution awaiting review, so it has no public link and is not a platform answer "
+    "yet. Say so with the answer; `staged_note` says who can open it and why. "
+    + RECEIPT_NEEDS_SHOWING.partition(". ")[2])
+
 
 # Placed at the TAIL of the pack as well as the head — an LLM holds the whole
 # payload, and the text closest to the generation point is the END, not the start.
@@ -142,11 +150,17 @@ def after_verify(pack_id: str, report_id: str, passed: bool,
     }
 
 
-def after_record(receipt_id: str, verdict: dict) -> dict:
+def after_record(receipt_id: str, verdict: dict, preview: bool = False) -> dict:
     """The last seam, by host: an MCP-Apps host already shows the panel (an iframe pasted into
     chat renders as a blank box: Claude Desktop CSP, 2026-08-25); a page you write shows the
-    verdict as the receipt's render_with.verdict does, its embed or the resolver, UNVERIFIED."""
-    if verdict.get("tool") == "ui_embed":
+    verdict as the receipt's render_with.verdict does, its embed or the resolver, UNVERIFIED.
+    A `preview` has neither yet: the embeds and the resolver do not serve one."""
+    if preview:
+        page = {"note": ("this receipt is a PREVIEW: a page cannot show its verdict yet, because "
+                         "the resolver and the embeds do not serve a preview. Once it is open to "
+                         "everyone, record_receipt(receipt_id) returns the link and the embeds."),
+                "platform_sources": BUILD_SOURCES}
+    elif verdict.get("tool") == "ui_embed":
         page = {"note": ("ui_embed's iframe is for pages YOU are writing (a dashboard, a report "
                          "file the user opens in a browser) — there it re-resolves live and is "
                          "the only way to show a verdict."),

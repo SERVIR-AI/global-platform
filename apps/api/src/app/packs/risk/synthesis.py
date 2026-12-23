@@ -752,16 +752,13 @@ def gather_risk_evidence(target: dict, focus: str, trace: list,
         })
 
         n += 1
-        vuln_bits, vuln_staged = [], {}
+        vuln_bits, vuln_rows = [], []
         for lay in risk_weights:
             try:
                 m = tiffs.entry(lay)
             except Exception:
                 m = {}
-            if m.get("staged_by") and not vuln_staged:
-                # this text renders the row; an unreviewed row makes the pack a preview
-                vuln_staged = {"staged_by": m["staged_by"],
-                               "contribution_id": m.get("contribution_id")}
+            vuln_rows.append(m)
             vuln_bits.append(
                 f"{lay} ({m.get('title') or 'no title recorded'}; source "
                 f"{m.get('source') or 'unattributed'}; licence {m.get('license') or 'unstated'}; "
@@ -783,7 +780,9 @@ def gather_risk_evidence(target: dict, focus: str, trace: list,
                      + (f". Outside the scheme's families: {', '.join(outside)}" if outside else "")
                      + "."),
             "families_covered": covered, "families_absent": absent,
-            **vuln_staged,
+            # this text renders each row; an unreviewed row makes the pack a preview, and
+            # the citation names every one of them
+            **staging.waiting_marks(vuln_rows),
         })
 
     # --- the hazard layer's passport: declared contract vs observed clip ------

@@ -89,6 +89,41 @@ def restrict_within(layer: str, area_geom, area_label: str) -> tuple:
     return inside, label, how
 
 
+def cut_from_citations(layers, area_name, citations: list) -> list[dict]:
+    """A citation for each contributed layer a pack's area was cut from (assemble's `within`,
+    the layer a place name was found in: geo/ingest.ensure_aoi) while that layer awaits
+    review. The pack rests on it whether or not anything of it is measured, so the pack is a
+    preview and one of its citations names the contribution. Numbered after the last of
+    `citations`; [] when none of them waits. A pack whose area was cut from no layer reads
+    nothing here."""
+    layers = list(dict.fromkeys(str(x) for x in layers or ()))
+    if not layers:
+        return []
+    reg = registered()
+    name = area_name or "this area"
+    n = max((int(c.get("n") or 0) for c in citations), default=0)
+    out = []
+    for layer in layers:
+        entry = reg.get(layer) or {}
+        if not entry.get("staged_by"):
+            continue
+        n += 1
+        title = entry.get("title") or layer
+        out.append({"n": n, "kind": "area_boundary", "retrieval": "computed-at-pack-time",
+                    "source": entry.get("source") or "contributed layer (source unstated)",
+                    "title": f"{title}, the boundary of {name}", "pub_date": entry.get("vintage"),
+                    "validation": "contributed-vector-layer, the boundary as contributed",
+                    "layer": layer,
+                    "text": (f"The area of this pack, {name}, was cut from {title} ({layer}; a "
+                             f"contributed polygon layer, source {entry.get('source') or 'unstated'}, "
+                             f"vintage {entry.get('vintage') or 'unstated'}, licence "
+                             f"{entry.get('license') or 'unstated'})."
+                             + (f" Review: {entry['review']}." if entry.get("review") else "")),
+                    **({"review_status": entry["review"]} if entry.get("review") else {}),
+                    "staged_by": entry["staged_by"], "contribution_id": entry.get("contribution_id")})
+    return out
+
+
 def citation_text(layer: str, entry: dict, rec: dict, area_name: str) -> str:
     unit = rec["unit"]
     what = {"points": "features", "lines": "of line", "polygons": "of mapped area"}[rec["geometry"]]

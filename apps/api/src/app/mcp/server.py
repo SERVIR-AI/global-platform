@@ -94,7 +94,7 @@ _STARTED = time.perf_counter()
 # Text served to every caller is built as nobody in particular, in a context of its own: it
 # names only what anyone may see (a hub's restricted layers stay out of shared descriptions),
 # and a store outage met while building stays out of the request contexts that follow.
-NOBODY = identity.Caller(identity.ANONYMOUS, identity.ANONYMOUS, False, "anonymous")
+NOBODY = identity.NOBODY
 
 
 def _as_nobody(fn):
@@ -780,9 +780,11 @@ def pack_section(pack_id: str, section: str) -> dict:
     """One section of a stored evidence pack, whole — citations, layers, vectors, methods,
     stats, trace, queries, gaps, exec: what assemble_pack returns, never the map payload
     it keeps out of a reply (the hazard_map embed draws that). Unknown ones decline."""
-    pack = store.load_pack(pack_id)
-    if pack is None:
-        return {"status": "declined", "note": f"no pack with id {pack_id!r}"}
+    with budget.snapshot():
+        pack = store.load_pack(pack_id)
+        if pack is None:
+            return {"status": "declined", "note": f"no pack with id {pack_id!r}"}
+        pack = {**pack, **record.preview_now(pack)}       # a preview's note, as things stand now
     served = [k for k in pack if k not in assemble.NOT_RETURNED]
     if section not in served:
         return {"status": "declined", "section": section,

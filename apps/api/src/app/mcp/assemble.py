@@ -97,7 +97,7 @@ def assemble(country: str | None = None, crop: str | None = None,
     bad_vectors = vectors_step.check(vectors)
     if bad_vectors:
         return declined(bad_vectors)
-    within_how = None
+    within_how, cut_from = None, []
     if within:
         # Any pack with an area: the area becomes the part of it inside a contributed
         # polygon layer — mangrove inside protected areas, exposure inside a watershed.
@@ -113,13 +113,16 @@ def assemble(country: str | None = None, crop: str | None = None,
             else:
                 if not place:
                     return declined("within needs a place or a geometry to restrict", coverage=False)
-                _km2, base_label, base, _how = _ingest._boundary(place, 250_000.0)
+                found = _ingest._resolve(place, 250_000.0)
+                base_label, base = found["name"], found["geometry"]
+                cut_from += [a["layer"] for a in (found["contributed"]["area"],) if a]
             restricted, label, within_how = vectors_step.restrict_within(str(within).strip(), base, base_label)
         except ValueError as exc:
             return declined(str(exc))
         geometry = _mapping(restricted)
         place = label
         target = {**target, "place": label, "within": str(within).strip()}
+        cut_from.append(target["within"])
     focus = (focus or spec["default_focus"](target)).strip()
     trace: list[str] = []
     extras = {"override": override, "override_country": override_country,
@@ -152,6 +155,12 @@ def assemble(country: str | None = None, crop: str | None = None,
                         "gap — retrying later may succeed.", coverage=False)
     except CorpusError as exc:
         return declined(str(exc), coverage=False)
+    # The area is evidence too. Cut from a contributed layer that still awaits review (`within`
+    # above, or the layer the gatherer found the place in), the pack rests on that layer: a
+    # citation names it, whatever the steps below measure.
+    area = stats.get("_area") if isinstance(stats, dict) and isinstance(stats.get("_area"), dict) else {}
+    citations.extend(vectors_step.cut_from_citations(
+        [*cut_from, *(area.get("cut_from") or ())], area.get("name") or target.get("place"), citations))
     # Contributed vector layers measured inside the area this pack used, then the
     # values of registered raster layers over it — the same two steps for every pack;
     # each numbers its citations after the last, before the gaps. The vector step
@@ -202,15 +211,12 @@ def assemble(country: str | None = None, crop: str | None = None,
         pack_body["viz"] = stats["viz"]
         pack_body["stats"].pop("viz", None)
     if any(c.get("staged_by") for c in citations):
-        # A pack resting on a staged contribution is that contributor's PREVIEW:
-        # it, and every report and receipt minted from it, stay visible only to
-        # them and to reviewers (app/store gates the loads; identity.py decides).
+        # A pack resting on a staged contribution is its asker's PREVIEW: it, and every
+        # report and receipt minted from it, are visible only to them and to reviewers
+        # until what it waited for is approved (app/store decides at every load).
         from ..contrib import identity
         pack_body["staged_by"] = identity.current().id
-        pack_body["staged_note"] = ("PREVIEW — this pack cites a staged contribution "
-                                    "awaiting review; it is visible only to its "
-                                    "contributor and to reviewers and is not a platform "
-                                    "answer until the contribution is approved")
+        pack_body["staged_note"] = store.PREVIEW_NOTE
     pack_id = store.save_pack(pack_body)
     # The viz payload is PERSISTED for the embed resolver, never returned inline:
     # 850 KB of hazard polygons in a tool result is 850 KB in the consumer LLM's

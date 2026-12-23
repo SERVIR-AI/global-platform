@@ -242,9 +242,12 @@ def receipt() -> str:
             "claim traces to the pack, NOT the truth of the underlying sources.\n\n"
             "Returns: {status, receipt_id, question, pack_id, report_id, passed, evidence_tier, "
             "sources, claim_scope, minted_at, public_resolver, render_with}. `public_resolver` "
-            "is a hosted URL that survives copy-paste and resolves for an unauthenticated reader "
-            "— EXCEPT for a receipt citing a staged contribution, which stays visible to its "
-            "contributor and reviewers only and says so in `staged_note`. status \"declined\" -> "
+            "is a hosted URL that survives copy-paste and resolves for an unauthenticated reader. "
+            "A receipt whose pack held a contribution awaiting review is a PREVIEW: it resolves "
+            "for its asker and reviewers, and for any other reader only once every contribution "
+            "it waited for is approved and that reader may view each. Until it is open to "
+            "everyone it returns no `public_resolver` and no embed; `staged_note` says at each "
+            "resolve what became of each contribution. status \"declined\" -> "
             "`note` (no pack for mint / unknown receipt_id).")
 
 

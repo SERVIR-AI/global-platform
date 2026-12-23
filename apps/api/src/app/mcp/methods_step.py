@@ -152,7 +152,7 @@ def attach(pack: str, target: dict, stats: dict, citations: list, gaps: list,
                 quiet = True
                 break
             used[alias] = {"dataset": ds, "title": spec.get("title") or ds, "rows": placed,
-                           "read": len(recs), "total": total, "how": how}
+                           "read": len(recs), "total": total, "how": how, "row": spec}
         if problem:
             gaps.append(f"{title} ({mname}), a contributed method, was not computed for {name}: "
                         f"{problem}. Not a zero: nothing was computed.")
@@ -214,6 +214,9 @@ def _citation(n: int, mname: str, row: dict, used: dict, out: dict, name: str, h
            "text": text}
     if row.get("license"):
         cit["license"] = row["license"]
-    if row.get("staged_by"):
-        cit["staged_by"] = row["staged_by"]
+    # A result rests on the method and on each input it read: one of them still awaiting
+    # review makes the pack a preview, and the citation names every one of them.
+    from ..contrib import staging
+    marks = staging.waiting_marks([row, *(v["row"] for v in used.values())])
+    cit.update({k: v for k, v in marks.items() if k != "contribution_id"})
     return cit

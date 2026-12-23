@@ -92,8 +92,12 @@ def run(composition: str = "foodsecurity.brief", question: str = "",
     # the FS constant is only the fallback for the historic FS runner shape.
     sections = out.get("required_sections") or list(synthesis.SECTIONS)
     viz = stats.pop("viz", None) if isinstance(stats, dict) else None
-    from . import layers as _layers
-    _layers.strip_reserved(stats)       # an area's coordinates must not ride stats
+    from . import layers as _layers, vectors as _vectors
+    area, _ = _layers.strip_reserved(stats)       # an area's coordinates must not ride stats
+    # The area is evidence too: a layer still awaiting review that it was cut from is named
+    # by a citation here, as assemble names it.
+    citations = [*citations, *_vectors.cut_from_citations(
+        (area or {}).get("cut_from"), (area or {}).get("name"), citations)]
     pack_id = store.save_pack({
         "country": parsed.get("country"), "crop": parsed.get("crop"),
         "focus": parsed.get("focus"), "citations": citations,
