@@ -53,20 +53,22 @@ def resolve_receipt(receipt_id: str, response: Response) -> dict:
 def resolve_report(report_id: str, response: Response) -> dict:
     """The gate's verdict and per-check detail, plus the full verified text."""
     _readable_anywhere(response)
-    report = store.load_report(report_id)
-    if report is None:
-        raise HTTPException(status_code=404, detail=f"unknown report {report_id!r}")
-    return report
+    with budget.snapshot():
+        report = store.load_report(report_id)
+        if report is None:
+            raise HTTPException(status_code=404, detail=f"unknown report {report_id!r}")
+        return {**report, **record.preview_now(report)}
 
 
 @router.get("/pack/{pack_id}")
 def resolve_pack(pack_id: str, response: Response) -> dict:
     """The evidence a claim was written from — the terminus of a trace-back."""
     _readable_anywhere(response)
-    pack = store.load_pack(pack_id)
-    if pack is None:
-        raise HTTPException(status_code=404, detail=f"unknown pack {pack_id!r}")
-    return pack
+    with budget.snapshot():
+        pack = store.load_pack(pack_id)
+        if pack is None:
+            raise HTTPException(status_code=404, detail=f"unknown pack {pack_id!r}")
+        return {**pack, **record.preview_now(pack)}
 
 
 @router.get("/receipts")

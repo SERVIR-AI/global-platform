@@ -777,6 +777,8 @@ def test_an_opened_answer_closes_again_for_a_reader_the_authorization_layer_no_l
     assert web.codes(out) == OPEN and _opens(OUTSIDER, out)
     admitted.discard("anon:guest")                                # narrowed below public
     assert web.hidden_as_unknown(out) and _opens(OUTSIDER, out) and not _listed(out)
+    note = _read(out)["staged_note"]                              # its asker is told who else opens it
+    assert "opens for a signed-in reader who may view each of them." in note
 
     waits = []
 
@@ -786,6 +788,8 @@ def test_an_opened_answer_closes_again_for_a_reader_the_authorization_layer_no_l
     monkeypatch.setattr(authz, "check", down)
     assert web.hidden_as_unknown(out) and not _opens(OUTSIDER, out) and not _listed(out)
     assert web.hidden_as_unknown(other)
+    note = _read(out)["staged_note"]                              # ... and that nobody else does for now
+    assert "the authorization store did not answer at this read, so nobody else is admitted" in note
     waits.clear()
     assert _as(NOBODY, store.list_receipts) == [] and len(waits) == 1     # two previews, one wait
     waits.clear()
@@ -844,3 +848,133 @@ def test_what_a_reader_mints_from_an_opened_pack_stays_a_preview(store_on, hub, 
         assert store._stored(table, ident)["staged_by"] == REVIEWER.id
     assert second["receipt_id"] != first["receipt_id"]
     assert web.codes(second) == HIDDEN and _who(second) == ADMITS["platform"]
+
+
+# --------------------------------------------------------------------------- what it says when read
+
+def _read(out, reader=REVIEWER):
+    """The receipt as record_receipt resolves it for `reader` (the asker, unless told)."""
+    return _as(reader, lambda: record.record(receipt_id=out["receipt_id"], with_insight=True))
+
+
+def _review_of(receipt, cid):
+    return next(s["review_status"] for s in receipt["sources"] if s.get("contribution_id") == cid)
+
+
+def test_a_previews_note_and_sources_say_what_became_of_each_contribution(platform, hub, web):
+    """The note and each waiting source's review line are worked out when the record is read.
+    The note names who can open the answer: its asker and reviewers, not its contributor."""
+    for end, became, source in ((_reject, "was rejected in review", "rejected"),
+                                (_withdraw, "was withdrawn before approval", "withdrawn")):
+        cid = hub.document(source)
+        p = _ask()
+        out = _publish(p)
+        for note in (p["staged_note"], out["staged_note"], _read(out)["staged_note"]):
+            assert note.startswith("PREVIEW") and "its asker and to reviewers" in note
+            assert "contributor" not in note
+        assert f"contribution {cid} is awaiting review" in _read(out)["staged_note"]
+        assert _review_of(_read(out), cid).startswith(staging.PREVIEW + " — staged contribution")
+        assert end(cid)
+        after = _read(out)                                        # its asker is told why it will not open
+        assert after["staged_note"].startswith("PREVIEW that will not open")
+        assert f"contribution {cid} {became}" in after["staged_note"]
+        assert "awaiting review" not in after["staged_note"]
+        assert _review_of(after, cid).endswith(f"contribution {cid} {became}")
+
+    cid = hub.document("approved")
+    p = _ask()
+    out = _publish(p)
+    assert _approve(cid)
+    stored = {kind: store._stored(f"{kind}s", out[f"{kind}_id"])["staged_note"] for kind in LINKS}
+    assert set(stored.values()) == {store.PREVIEW_NOTE}           # what is stored is not rewritten
+    says = f"contribution {cid} is approved"
+    where = f"{says} (source {next(c['n'] for c in p['citations'] if c.get('contribution_id') == cid)})"
+    for kind, reply in web.links(out).items():                    # the three links, as nobody
+        note = reply.json()["staged_note"]
+        assert note.startswith("Open to everyone") and where in note, kind
+    for reader in (REVIEWER, OUTSIDER):                           # and over MCP
+        got = _read(out, reader)
+        assert got["staged_note"].startswith("Open to everyone") and where in got["staged_note"]
+        assert _review_of(got, cid).endswith(says) and "not yet approved" not in _review_of(got, cid)
+    for uri in (f"servirplatform://receipt/{out['receipt_id']}/staged_note",   # the spilled sections
+                f"servirplatform://pack/{out['pack_id']}/staged_note"):
+        assert _over_mcp(OUTSIDER, resource=uri) == {"staged_note": _read(out)["staged_note"]}
+
+
+def test_a_layer_that_was_waiting_says_what_became_of_it_in_the_evidence_view(platform, hub):
+    """The insight a resolve returns for the evidence panel: its rows for a raster layer that
+    was read and for a vector layer that was measured carry the review too."""
+    cid, sites = hub.layer("vulnerability_fresh", 3), hub.points("fresh_sites")
+    out = _publish(_ask("risk", geometry=POLY, layers=["vulnerability_fresh"], vectors=["fresh_sites"]))
+    row, measured = (_read(out)["insight"][rows][0] for rows in ("layers", "vectors"))
+    assert row["staged"] is True and row["review"].startswith(staging.PREVIEW + " — staged contribution")
+    assert measured["layer"] == "fresh_sites" and measured["review"].startswith(staging.PREVIEW)
+    assert _approve(cid) and _approve(sites)
+    row, measured = (_read(out)["insight"][rows][0] for rows in ("layers", "vectors"))
+    assert row["staged"] is False and row["review"].endswith(f"contribution {cid} is approved")
+    assert measured["review"].endswith(f"contribution {sites} is approved")
+
+
+def test_a_methods_result_that_was_waiting_says_what_became_of_it_in_both_its_lines(platform, hub, web):
+    """A method's result repeats its review words in its validation line. Once the method and
+    the table it read are approved, the source says so in both lines, to every reader."""
+    table = hub.table("test_restoration_units", columns={
+        "unit": "Unit", "lon": "Lon", "lat": "Lat", "pct_restorable": "PctRestorable",
+        "restorable_ha": "RestorableHa"}, csv=("Unit,Lon,Lat,PctRestorable,RestorableHa\n"
+                                              "A,103.010,13.010,99,343\nB,103.012,13.012,98,1528\n"))
+    method = hub._submit("method", _threshold(packs=["risk"]))
+    registry.reload_declarative_feeds()
+    p = _ask("risk", geometry=POLY)
+    result = next(c for c in p["citations"] if c["kind"] == "method_result")
+    out = _publish(p, cite=result["n"])
+
+    def source(reader=REVIEWER):
+        return next(s for s in _read(out, reader)["sources"] if s["n"] == result["n"])
+    for line in (source()["review_status"], source()["validation"]):
+        assert staging.PREVIEW in line and "not yet approved" in line
+    assert _approve(table) and _approve(method)
+    assert web.codes(out) == OPEN
+    now = f"since then: contribution {method} is approved; contribution {table} is approved"
+    for line in (source(OUTSIDER)["review_status"], source(OUTSIDER)["validation"]):
+        assert line.endswith(now) and "not yet approved" not in line
+    assert source(OUTSIDER)["validation"].startswith("contributed method; its worked examples were re-run")
+
+
+def test_taken_down_with_no_level_on_its_record_the_note_says_why_the_answer_is_closed(platform, hub, web,
+                                                                                     monkeypatch):
+    """A contribution taken down while the authorization store was off left no sharing level
+    on its record, and the store never held one. With the store on nobody can be admitted to
+    it, and the note says that instead of promising the answer to a signed-in reader."""
+    cid = hub.document("no level")
+    out = _publish(_ask())
+    assert _approve(cid) and _withdraw(cid)
+    assert web.codes(out) == OPEN and _read(out)["staged_note"].startswith("Open to everyone")
+    _signed_in_store(monkeypatch)                                 # on, and it admits whoever it is asked about
+    assert web.hidden_as_unknown(out) and _who(out) == set()
+    note = _read(out)["staged_note"]
+    assert "back with its asker and reviewers only" in note
+    assert "holds no sharing level on its record" in note and "signed-in reader" not in note
+    assert f"contribution {cid} was approved, then taken down" in note
+
+
+@needs_openfga
+def test_approved_below_public_the_note_says_why_the_answer_is_not_open_to_everyone(store_on, hub, web):
+    """A level below public keeps the answer from the public link, and the note says so. That
+    covers a kind that applies to every caller once approved: weights submitted with no level
+    get the platform's default one, and an answer that waited for them stays closed to nobody
+    in particular until their contributor shares them as public."""
+    weights = hub.weights(["vulnerability_toy", "vulnerability_flat_index"])
+    p = _ask("risk", geometry=POLY)
+    out = _publish(p)
+    assert _approve(weights)
+    level = get_settings().grp_default_visibility
+    assert level != "public" and _who(out) == ADMITS[level] and web.codes(out) == HIDDEN
+    assert [row["contribution_id"] for row in store.waited_for(out)] == [weights]
+    note = _read(out)["staged_note"]
+    assert note.startswith("PREVIEW") and "not open to everyone" in note
+    assert f"contribution {weights} is approved at the {level} level" in note
+    assert _withdraw(weights)                                     # taken down from below public
+    note = _read(out)["staged_note"]
+    assert "back with its asker and reviewers only" in note
+    assert f"contribution {weights} was approved at the {level} level, then taken down" in note
+    assert _who(out) == set()

@@ -33,6 +33,10 @@ from .db import StoreBusy, StoreError  # noqa: F401  (callers catch store.StoreB
 
 _ID = re.compile(r"[0-9a-f]{16}")
 _TABLES = ("packs", "reports", "receipts")
+# What a preview is stored with. It is true when the pack is built; what a reader is told
+# later is worked out at that read (gate/record.py, preview_now).
+PREVIEW_NOTE = ("PREVIEW — this evidence holds a contribution awaiting review; it is visible only "
+                "to its asker and to reviewers until every contribution it waited for is approved")
 
 
 def _db_path() -> Path:
@@ -209,9 +213,7 @@ def save_pack(pack: dict) -> str:
     if not pack.get("staged_by") and any(
             isinstance(c, dict) and c.get("staged_by") for c in pack.get("citations") or []):
         from ..contrib import identity
-        pack = {**pack, "staged_by": identity.current().id,
-                "staged_note": ("PREVIEW — this pack cites a staged contribution awaiting "
-                                "review; visible only to its contributor and to reviewers")}
+        pack = {**pack, "staged_by": identity.current().id, "staged_note": PREVIEW_NOTE}
     return _save("packs", pack, "pack_id")
 
 

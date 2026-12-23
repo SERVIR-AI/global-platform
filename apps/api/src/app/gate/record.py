@@ -32,6 +32,107 @@ def gate_notes(checks: dict | None) -> dict:
     return {k: checks.get(k) or ({} if k == "numbers_derived" else []) for k in GATE_NOTES}
 
 
+# What became of a contribution an answer waited for (store.waited_for), said after its id.
+_BECAME = {"waiting": "is awaiting review", "approved": "is approved{level}",
+           "taken down": "was approved{level}, then taken down",
+           "withdrawn": "was withdrawn before approval", "rejected": "was rejected in review",
+           "failed": "was never staged for review"}
+
+
+def _below_public(row: dict) -> bool:
+    """Does the contribution's own record hold a sharing level that leaves some readers out?"""
+    from .. import authz
+    return authz.enabled() and row["level"] not in (None, "public")
+
+
+def _became(row: dict) -> str:
+    """One contribution an answer waited for, as it stands at this read."""
+    if not row["contribution_id"]:
+        return "a waiting contribution left no id, so its review cannot be read"
+    level = f" at the {row['level']} level" if _below_public(row) else ""
+    return (f"contribution {row['contribution_id']} "
+            + _BECAME.get(row["state"], "is not on record").format(level=level))
+
+
+def _preview_note(record: dict) -> str:
+    """A preview's note at this read: who can open it, and what became of each contribution
+    its pack waited for, with the numbers of the sources that rest on it."""
+    from .. import authz
+    waited = store.waited_for(record)
+    said = "; ".join(f"{_became(row)} (source{'s' if len(row['citations']) > 1 else ''} "
+                     f"{', '.join(str(n) for n in row['citations'])})"
+                     for row in waited) or "its waiting contribution left no id"
+    if store.open_to_everyone(record):
+        return f"Open to everyone — it was a preview until what it waited for was approved: {said}."
+    states = {row["state"] if row["contribution_id"] else None for row in waited} or {None}
+    if states - {"waiting", "approved", "taken down"}:
+        return ("PREVIEW that will not open — it stays replayable for its asker and for reviewers "
+                f"only: {said}. Ask again for an answer on reviewed evidence.")
+    if "waiting" in states:
+        return f"{store.PREVIEW_NOTE}: {said}."
+    # The authorization store has forgotten what was taken down: its record's level decides.
+    gone = [row for row in waited if row["state"] == "taken down" and row["level"] != "public"]
+    if gone and authz.enabled():
+        return ("PREVIEW — back with its asker and reviewers only, because what was taken down "
+                + ("was not public" if all(row["level"] for row in gone) else
+                   "holds no sharing level on its record") + f": {said}.")
+    return ("PREVIEW — nothing it waited for is still in review, yet it is not open to everyone: "
+            f"{said}. Beyond its asker and reviewers it opens for a signed-in reader who may view "
+            "each of them"
+            + ("; the authorization store did not answer at this read, so nobody else is admitted "
+               "until it does." if authz.outage() else "."))
+
+
+def _review_now(rows: list[dict], stored):
+    """A waiting source's review line at this read: as stored while everything it rests on
+    still waits, else what became of each contribution."""
+    from ..contrib import staging
+    if all(row["state"] == "waiting" or not row["contribution_id"] for row in rows):
+        return stored
+    return (f"{staging.PREVIEW} when this answer was written; since then: "
+            + "; ".join(_became(row) for row in rows))
+
+
+def _waited_by_source(record: dict) -> dict:
+    """{source number: what became of each contribution that source was waiting for}."""
+    by_source: dict = {}
+    for row in store.waited_for(record):
+        for n in row["citations"]:
+            by_source.setdefault(n, []).append(row)
+    return by_source
+
+
+def _reviews_now(rows: list, by_source: dict, line: str) -> list:
+    """`rows` (a receipt's sources, an insight's layers) with the review of each one that was
+    waiting as it stands at this read. A row that repeats its stored review words in its
+    `validation` (a method's result does) says the same thing there."""
+    from ..contrib import staging
+    out = []
+    for r in rows:
+        if r.get("n") not in by_source:
+            out.append(r)
+            continue
+        said, checked = _review_now(by_source[r["n"]], r.get(line)), str(r.get("validation") or "")
+        out.append({
+            **r, line: said,
+            **({"validation": checked[:checked.index(staging.PREVIEW)] + said}
+               if said != r.get(line) and staging.PREVIEW in checked else {}),
+            **({"staged": any(w["state"] == "waiting" for w in by_source[r["n"]])} if "staged" in r else {})})
+    return out
+
+
+def preview_now(record: dict) -> dict:
+    """What a preview (a pack, report or receipt marked `staged_by`) says about itself at this
+    read, over what was stored with it: its note, and for a receipt the review line of each
+    source that was waiting. {} for a record that never was a preview."""
+    if not record.get("staged_by"):
+        return {}
+    out = {"staged_note": _preview_note(record)}
+    if isinstance(record.get("sources"), list):
+        out["sources"] = _reviews_now(record["sources"], _waited_by_source(record), "review_status")
+    return out
+
+
 def _offered(pack: dict) -> tuple:
     """The receipt components the pack's row says its evidence fits (`components`, data)."""
     from ..mcp import packs
@@ -118,7 +219,7 @@ def replay_view(receipt: dict) -> dict:
         return {"replay_note": ("the evidence pack behind this receipt is no longer "
                                 "stored, so the map and evidence views cannot be rebuilt")}
     view = {"render_with": _render_with(pack, rid),
-            "public_resolver": _resolver_url(rid)}
+            "public_resolver": _resolver_url(rid), **preview_now(receipt)}
     report = store.load_report(receipt["report_id"]) if receipt.get("report_id") else None
     if report is not None:
         view.update(gate_notes(report.get("checks")))
@@ -149,7 +250,11 @@ def insight(receipt: dict) -> dict | None:
     if report is None or not receipt.get("pack_id"):
         return None
     from . import publish
-    return publish._insight(receipt["pack_id"], report.get("draft") or "")
+    ins = publish._insight(receipt["pack_id"], report.get("draft") or "")
+    if receipt.get("staged_by"):         # a layer that was waiting says what became of it
+        by_source = _waited_by_source(receipt)
+        ins.update({k: _reviews_now(ins[k], by_source, "review") for k in ("layers", "vectors") if k in ins})
+    return ins
 
 
 @budget.snapshot()                              # one look: the receipt, its pack and its report
@@ -160,6 +265,7 @@ def section(receipt_id: str, name: str) -> dict:
     r = store.load_receipt(receipt_id)
     if r is None:
         return {"status": "declined", "note": f"no receipt with id {receipt_id!r}"}
+    r = {**r, **preview_now(r)}
     if name in r:
         return {name: r[name]}
     ins = insight(r)
@@ -437,7 +543,7 @@ def record(pack_id: str | None = None, report_id: str | None = None,
             # without being frozen into the page (rule 5).
             "render_with": shown,
             **_not_served(receipt),
-            **receipt}
+            **receipt, **preview_now(receipt)}
 
 
 def _not_served(receipt: dict) -> dict:
